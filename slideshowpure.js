@@ -669,6 +669,7 @@ const STATE = {
     firstSlideShown: false,
     hoverHeld: false,
     resumeIndex: 0,
+    trendingActive: false,
     startedFromStoredCredentials: false,
     credentialsRejected: false,
     homeRenderWatched: false,
@@ -1628,6 +1629,51 @@ const ApiUtils = {
       "enableImageTypes=Backdrop,Logo,Primary",
       "enableTotalRecordCount=false",
     ].join("&");
+  },
+
+  async fetchTrendingItems(guard = null) {
+    try {
+      const response = await fetchWithTimeout(
+        `${STATE.jellyfinData.serverAddress}/MediaBar/Trending`,
+        { headers: this.getAuthHeaders() },
+      );
+
+      if (guard && !guard()) return { active: false, items: [] };
+      if (!response.ok) return { active: false, items: [] };
+
+      const data = await response.json();
+      if (guard && !guard()) return { active: false, items: [] };
+
+      if (
+        !data ||
+        data.enabled !== true ||
+        !Array.isArray(data.items) ||
+        !data.items.length
+      ) {
+        return { active: false, items: [] };
+      }
+
+      const ids = data.items.filter(
+        (id) => typeof id === "string" && id.length > 0,
+      );
+      if (!ids.length) return { active: false, items: [] };
+
+      const items = await this.fetchItemsByIds(ids, guard);
+      if (guard && !guard()) return { active: false, items: [] };
+
+      const byId = new Map(items.map((item) => [item.Id, item]));
+      let ordered = ids
+        .map((id) => byId.get(id))
+        .filter((item) => item && item.ImageTags?.Logo);
+
+      if (Number.isFinite(CONFIG.maxItems) && CONFIG.maxItems > 0) {
+        ordered = ordered.slice(0, CONFIG.maxItems);
+      }
+
+      return { active: ordered.length > 0, items: ordered };
+    } catch (error) {
+      return { active: false, items: [] };
+    }
   },
 
   async fetchItemsByIds(ids, guard = null) {
@@ -4391,6 +4437,7 @@ const SlideshowManager = {
 
   persistSessionOrder(items, index) {
     if (!CONFIG.rememberOrderForSession) return;
+    if (STATE.slideshow.trendingActive) return;
     try {
       sessionStorage.setItem(
         this.SESSION_ORDER_KEY,
@@ -4403,6 +4450,7 @@ const SlideshowManager = {
 
   persistSessionIndex(index) {
     if (!CONFIG.rememberOrderForSession) return;
+    if (STATE.slideshow.trendingActive) return;
     try {
       const stored = JSON.parse(
         sessionStorage.getItem(this.SESSION_ORDER_KEY) || "null",
@@ -4649,27 +4697,41 @@ const SlideshowManager = {
 
       mark("items-fetch-start");
 
-      const listed = await ApiUtils.fetchListEntries(guard);
+      const trending = await ApiUtils.fetchTrendingItems(guard);
       if (!guard()) return;
 
-      let items =
-        listed.ids.length || listed.filters.length
-          ? await ApiUtils.fetchListedItems(listed, guard)
-          : await ApiUtils.fetchItemsFromServer({ guard });
+      let items;
 
-      if (!guard()) return;
+      if (trending.active) {
+        STATE.slideshow.trendingActive = true;
+        STATE.slideshow.resumeIndex = 0;
+        items = trending.items;
+      } else {
+        STATE.slideshow.trendingActive = false;
 
-      if (!items.length && (listed.ids.length || listed.filters.length)) {
-        console.warn(
-          "Slideshow: list.txt matched no items; using library items.",
-        );
-        items = await ApiUtils.fetchItemsFromServer({ guard });
+        const listed = await ApiUtils.fetchListEntries(guard);
+        if (!guard()) return;
+
+        items =
+          listed.ids.length || listed.filters.length
+            ? await ApiUtils.fetchListedItems(listed, guard)
+            : await ApiUtils.fetchItemsFromServer({ guard });
+
+        if (!guard()) return;
+
+        if (!items.length && (listed.ids.length || listed.filters.length)) {
+          console.warn(
+            "Slideshow: list.txt matched no items; using library items.",
+          );
+          items = await ApiUtils.fetchItemsFromServer({ guard });
+          if (!guard()) return;
+        }
+
+        items = this.applySessionOrder(items);
         if (!guard()) return;
       }
-      mark("items-fetched");
 
-      items = this.applySessionOrder(items);
-      if (!guard()) return;
+      mark("items-fetched");
 
       STATE.slideshow.loadedItems = {};
       items.forEach((item) => {
@@ -5346,6 +5408,7 @@ const ConfigPage = {
   loaded: false,
   loadToken: 0,
   saving: false,
+  testing: false,
 
   currentPage() {
     return document.getElementById("mediaBarConfigurationPage");
@@ -5358,6 +5421,20 @@ const ConfigPage = {
     button.toggleAttribute("disabled", !enabled);
   },
 
+  setTestEnabled(page, enabled) {
+    const button = page.querySelector("#testTrending");
+    if (!button) return;
+    button.disabled = !enabled;
+    button.toggleAttribute("disabled", !enabled);
+  },
+
+  setTestStatus(page, text, state) {
+    const status = page.querySelector("#trendingTestStatus");
+    if (!status) return;
+    status.textContent = text;
+    status.dataset.state = state;
+  },
+
   init() {
     const page = this.currentPage();
     if (!page || this.initializedPages.has(page)) return;
@@ -5365,6 +5442,7 @@ const ConfigPage = {
     this.setupTabs(page);
     this.bindSave(page);
     this.setSaveEnabled(page, false);
+    this.setTestEnabled(page, false);
     this.load(page);
   },
 
@@ -5379,32 +5457,29 @@ const ConfigPage = {
   },
 
   setupTabs(page) {
-    const tabs = Array.from(page.querySelectorAll(".jellyfin-tab-button"));
-    const contents = Array.from(page.querySelectorAll(".jellyfin-tab-content"));
+    const tabs = Array.from(
+      page.querySelectorAll(".mediaBarNavItem[data-tab]"),
+    );
+    const contents = Array.from(page.querySelectorAll(".mediaBarPanel"));
+    if (!tabs.length || !contents.length) return;
+
+    const show = (activeTab) => {
+      const activeId = activeTab.dataset.tab;
+      tabs.forEach((tab) => {
+        tab.classList.toggle("is-active", tab === activeTab);
+      });
+      contents.forEach((content) => {
+        const active = content.id === activeId;
+        content.classList.toggle("is-active", active);
+        content.style.display = active ? "block" : "none";
+      });
+    };
 
     tabs.forEach((tab) => {
-      tab.addEventListener("click", () => {
-        tabs.forEach((item) => {
-          item.classList.remove("active");
-          item.style.color = "#ccc";
-          item.style.borderBottom = "2px solid transparent";
-        });
-        tab.classList.add("active");
-        tab.style.color = "var(--primary-accent-color, #fff)";
-        tab.style.borderBottom = "2px solid var(--primary-accent-color, #fff)";
-
-        contents.forEach((content) => {
-          content.classList.remove("active");
-          content.style.display = "none";
-        });
-
-        const active = page.querySelector(`#${tab.dataset.tab}`);
-        if (active) {
-          active.classList.add("active");
-          active.style.display = "block";
-        }
-      });
+      tab.addEventListener("click", () => show(tab));
     });
+
+    show(tabs.find((tab) => tab.classList.contains("is-active")) || tabs[0]);
   },
 
   bindSave(page) {
@@ -5415,7 +5490,16 @@ const ConfigPage = {
 
     const button = page.querySelector("#saveConfig");
     if (button) {
-      button.addEventListener("click", (event) => this.save(event));
+      button.addEventListener("click", (event) => {
+        this.save(event).catch(() => {});
+      });
+    }
+
+    const testButton = page.querySelector("#testTrending");
+    if (testButton) {
+      testButton.addEventListener("click", (event) => {
+        this.testTrending(event).catch(() => {});
+      });
     }
   },
 
@@ -5428,6 +5512,7 @@ const ConfigPage = {
     this.imageSvgs = null;
     this.loaded = false;
     this.setSaveEnabled(page, false);
+    this.setTestEnabled(page, false);
 
     if (
       !window.ApiClient ||
@@ -5459,6 +5544,20 @@ const ConfigPage = {
       setValue("txtAvatarsPlaylist", config.AvatarsPlaylist);
       setValue("txtVersionString", config.VersionString);
 
+      setChecked("chkTrendingEnabled", config.TrendingEnabled);
+      setValue("txtTrendingUrl", config.TrendingUrl || "");
+      setValue("txtTrendingApiKey", config.TrendingApiKey || "");
+      setValue(
+        "selTrendingWindow",
+        String(config.TrendingWindow || "day").toLowerCase() === "week"
+          ? "week"
+          : "day",
+      );
+      setValue(
+        "numTrendingPages",
+        config.TrendingPages === undefined ? 3 : config.TrendingPages,
+      );
+
       const web = config.WebConfig || {};
       setValue("numShuffleInterval", web.ShuffleInterval);
       setValue("numRetryInterval", web.RetryInterval);
@@ -5477,10 +5576,12 @@ const ConfigPage = {
       this.imageSvgs = web.ImageSvgs || {};
       this.loaded = true;
       this.setSaveEnabled(page, true);
+      this.setTestEnabled(page, true);
     } catch (error) {
       if (token === this.loadToken) {
         this.loaded = false;
         this.setSaveEnabled(page, false);
+        this.setTestEnabled(page, false);
         console.error("MediaBar: failed to load configuration:", error);
       }
     } finally {
@@ -5490,16 +5591,7 @@ const ConfigPage = {
     }
   },
 
-  save(event) {
-    event.preventDefault();
-    const page = this.currentPage();
-    if (!page || !window.ApiClient) return;
-    if (!this.loaded || this.saving) return;
-
-    this.saving = true;
-    this.setSaveEnabled(page, false);
-    window.Dashboard?.showLoadingMsg?.();
-
+  buildConfiguration(page) {
     const value = (id) => {
       const input = this.read(page, id);
       return input ? input.value : "";
@@ -5508,13 +5600,19 @@ const ConfigPage = {
       const input = this.read(page, id);
       return Boolean(input && input.checked);
     };
+    const pages = parseInt(value("numTrendingPages"), 10);
 
-    const config = {
+    return {
       Enabled: value("enabledSelect"),
       UseAvatarsFile: checked("chkUseAvatarsFile"),
       AllowUnpinnedRefs: checked("chkAllowUnpinnedRefs"),
       AvatarsPlaylist: value("txtAvatarsPlaylist"),
       VersionString: value("txtVersionString"),
+      TrendingEnabled: checked("chkTrendingEnabled"),
+      TrendingUrl: value("txtTrendingUrl").trim(),
+      TrendingApiKey: value("txtTrendingApiKey").trim(),
+      TrendingWindow: value("selTrendingWindow") === "week" ? "week" : "day",
+      TrendingPages: Number.isFinite(pages) ? Math.min(Math.max(pages, 1), 5) : 3,
       WebConfig: {
         ImageSvgs: this.imageSvgs || {},
         ShuffleInterval: parseInt(value("numShuffleInterval"), 10),
@@ -5535,19 +5633,120 @@ const ConfigPage = {
         SyncPageBackdrop: checked("chkSyncPageBackdrop"),
       },
     };
+  },
 
-    window.ApiClient.updatePluginConfiguration(CONFIG_PAGE_PLUGIN_ID, config)
-      .then((result) =>
-        window.Dashboard?.processPluginConfigurationUpdateResult?.(result),
-      )
-      .catch((error) =>
-        console.error("MediaBar: failed to save configuration:", error),
-      )
-      .finally(() => {
-        this.saving = false;
-        if (this.loaded) this.setSaveEnabled(page, true);
-        window.Dashboard?.hideLoadingMsg?.();
-      });
+  async saveConfiguration(page, { processResult }) {
+    const config = this.buildConfiguration(page);
+    const result = await window.ApiClient.updatePluginConfiguration(
+      CONFIG_PAGE_PLUGIN_ID,
+      config,
+    );
+
+    if (processResult) {
+      window.Dashboard?.processPluginConfigurationUpdateResult?.(result);
+    }
+
+    return result;
+  },
+
+  async save(event) {
+    event?.preventDefault?.();
+    const page = this.currentPage();
+    if (!page || !window.ApiClient) return;
+    if (!this.loaded || this.saving || this.testing) return;
+
+    this.saving = true;
+    this.setSaveEnabled(page, false);
+    window.Dashboard?.showLoadingMsg?.();
+
+    try {
+      await this.saveConfiguration(page, { processResult: true });
+    } catch (error) {
+      console.error("MediaBar: failed to save configuration:", error);
+    } finally {
+      this.saving = false;
+      if (this.loaded) this.setSaveEnabled(page, true);
+      window.Dashboard?.hideLoadingMsg?.();
+    }
+  },
+
+  async testTrending(event) {
+    event?.preventDefault?.();
+    const page = this.currentPage();
+    if (!page || !window.ApiClient) return;
+    if (!this.loaded || this.saving || this.testing) return;
+
+    this.testing = true;
+    this.setTestEnabled(page, false);
+    this.setSaveEnabled(page, false);
+    this.setTestStatus(page, "Testing...", "pending");
+
+    try {
+      try {
+        await this.saveConfiguration(page, { processResult: false });
+      } catch (error) {
+        console.error("MediaBar: failed to save before testing:", error);
+        this.setTestStatus(page, "Connection failed.", "error");
+        return;
+      }
+
+      let result;
+      try {
+        result = await window.ApiClient.ajax({
+          type: "POST",
+          url: window.ApiClient.getUrl("MediaBar/Trending/Refresh"),
+          contentType: "application/json",
+          dataType: "json",
+        });
+      } catch (error) {
+        console.error("MediaBar: failed to test the Seerr connection:", error);
+        this.setTestStatus(page, "Connection failed.", "error");
+        return;
+      }
+
+      if (!result || result.configured === false) {
+        this.setTestStatus(
+          page,
+          "Fill in the Seerr address and API key first.",
+          "error",
+        );
+        return;
+      }
+
+      if (result.reachable === false) {
+        const messages = {
+          unreachable: "Seerr is unreachable.",
+          timeout: "Seerr timed out.",
+          canceled: "Test canceled.",
+          "missing API key": "Fill in the Seerr API key first.",
+          "invalid API key": "The Seerr API key is not valid.",
+          "not JSON": "Seerr returned an invalid response.",
+          "response too large": "Seerr returned an oversized response.",
+        };
+        this.setTestStatus(
+          page,
+          result.error
+            ? messages[result.error] || `Seerr answered ${result.error}.`
+            : "Seerr is unreachable.",
+          "error",
+        );
+        return;
+      }
+
+      const candidates = Number(result.candidates) || 0;
+      const matched = Number(result.matched) || 0;
+      this.setTestStatus(
+        page,
+        `${candidates} trending, ${matched} in your library.`,
+        "ok",
+      );
+    } finally {
+      this.testing = false;
+      if (this.loaded) {
+        this.setSaveEnabled(page, true);
+        this.setTestEnabled(page, true);
+      }
+    }
   },
 
   schedule() {

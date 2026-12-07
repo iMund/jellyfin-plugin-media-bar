@@ -1,177 +1,761 @@
 ﻿<!DOCTYPE html>
-<html lang="en" xmlns="http://www.w3.org/1999/html">
+<html lang="en">
 <head>
     <title>Media Bar</title>
 </head>
 <body>
 <div data-role="page" id="mediaBarConfigurationPage" class="page type-interior pluginConfigurationPage fullWidthContent">
-    <div class="content-primary">
-        <div class="verticalSection">
-            <div class="sectionTitleContainer">
-                <h2 class="sectionTitle">Media Bar</h2>
-                <a is="emby-linkbutton" class="raised raised-mini" style="margin-left: 2em;" target="_blank"
-                   href="https://github.com/IAmParadox27/jellyfin-plugin-media-bar">
-                    <i class="md-icon button-icon button-icon-left secondaryText"></i>
-                    <span>Help</span>
-                </a>
-            </div>
-        </div>
-        <hr class="solid" style="margin-bottom: 1.5em;">
-        <div style="margin-bottom: 1.5em;">
-            <button class="jellyfin-tab-button active" data-tab="general" style="background: none; border: none; color: #fff; cursor: pointer; transition: color 0.3s, border-bottom 0.3s; border-bottom: 2px solid #fff; padding: 0.5em 1em;"><h3>General Settings</h3></button>
-            <button class="jellyfin-tab-button" data-tab="web-config" style="background: none; border: none; color: #ccc; cursor: pointer; transition: color 0.3s, border-bottom 0.3s; border-bottom: 2px solid transparent; padding: 0.5em 1em;"><h3>Web Config Settings</h3></button>
-        </div>
+    <style>
+        #mediaBarConfigurationPage {
+            --mb-bg: #101010;
+            --mb-title: #f0f6fc;
+            --mb-text: rgba(255, 255, 255, 0.8);
+            --mb-label: rgba(255, 255, 255, 0.7);
+            --mb-muted: rgba(255, 255, 255, 0.5);
+            --mb-border: rgba(255, 255, 255, 0.08);
+            --mb-panel: rgba(255, 255, 255, 0.02);
+            --mb-field: #292929;
+            --mb-accent: #00a4dc;
+            --mb-accent-soft: #37d3e6;
+            --mb-brand: #41d7e0;
+            --mb-ok: #5bd08a;
+            color-scheme: dark;
+        }
 
-        <form class="mediaBarConfigurationForm">
-            <div id="general" class="jellyfin-tab-content active" style="display: block;">
-                <div id="configurationWrapper">
-                    <div class="inputContainer">
-                        <span>Enabled: </span>
-                        <select is="emby-select" class="emby-select-withcolor emby-select" data-id="enabledSelect">
-                            <option value="Enabled">Enabled</option>
-                            <option value="Disabled">Disabled</option>
-                        </select>
-                        <span>Whether the media bar should appear or not.</span>
+        #mediaBarConfigurationPage,
+        #mediaBarConfigurationPage * {
+            box-sizing: border-box;
+        }
+
+        #mediaBarConfigurationPage .mediaBarPage {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 24px 20px 80px;
+            color: var(--mb-text);
+            font-family: "Noto Sans", "Noto Sans HK", "Noto Sans JP", "Noto Sans KR", "Noto Sans SC", "Noto Sans TC", sans-serif;
+            font-size: 93%;
+            line-height: 1.35;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        #mediaBarConfigurationPage a {
+            color: var(--mb-accent);
+        }
+
+        #mediaBarConfigurationPage code {
+            padding: 1px 4px;
+            border-radius: 4px;
+            background: rgba(255, 255, 255, 0.06);
+            font-size: 0.85em;
+        }
+
+        #mediaBarConfigurationPage .mediaBarHead {
+            display: flex;
+            align-items: flex-start;
+            gap: 16px;
+            margin: 4px 2px 18px;
+        }
+
+        #mediaBarConfigurationPage .mediaBarTitle {
+            margin: 0 0 4px;
+            font-size: 1.6em;
+            line-height: 1.2;
+            font-weight: 600;
+            color: var(--mb-title);
+        }
+
+        #mediaBarConfigurationPage .mediaBarLead {
+            max-width: 70ch;
+            margin: 0;
+            line-height: 1.5;
+            opacity: 0.72;
+        }
+
+        #mediaBarConfigurationPage .mediaBarHelp {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            margin-left: auto;
+            padding: 8px 14px;
+            border: 1px solid var(--mb-border);
+            border-radius: 8px;
+            background: rgba(255, 255, 255, 0.04);
+            color: var(--mb-text);
+            font-size: 0.9em;
+            text-decoration: none;
+            white-space: nowrap;
+        }
+
+        #mediaBarConfigurationPage .mediaBarHelp:hover {
+            background: rgba(255, 255, 255, 0.09);
+        }
+
+        #mediaBarConfigurationPage .mediaBarHelp svg {
+            width: 18px;
+            height: 18px;
+            fill: currentColor;
+            opacity: 0.7;
+        }
+
+        #mediaBarConfigurationPage .mediaBarShell {
+            display: flex;
+            align-items: flex-start;
+            gap: 18px;
+            margin-top: 1em;
+        }
+
+        #mediaBarConfigurationPage .mediaBarNav {
+            position: sticky;
+            top: 16px;
+            display: flex;
+            flex: 0 0 280px;
+            flex-direction: column;
+            gap: 4px;
+            padding: 14px 12px;
+            border: 1px solid var(--mb-border);
+            border-radius: 14px;
+            background: var(--mb-panel);
+        }
+
+        #mediaBarConfigurationPage .mediaBarBrand {
+            display: flex;
+            align-items: center;
+            gap: 11px;
+            padding: 6px 8px 16px;
+        }
+
+        #mediaBarConfigurationPage .mediaBarBrandMark {
+            display: flex;
+            flex-shrink: 0;
+            align-items: center;
+            justify-content: center;
+            width: 38px;
+            height: 38px;
+            border: 1px solid rgba(65, 215, 224, 0.42);
+            border-radius: 10px;
+            background: rgba(65, 215, 224, 0.12);
+            color: var(--mb-brand);
+        }
+
+        #mediaBarConfigurationPage .mediaBarBrandMark svg {
+            width: 30px;
+            height: 24px;
+        }
+
+        #mediaBarConfigurationPage .mediaBarBrandName {
+            color: var(--mb-title);
+            font-size: 1.2em;
+            font-weight: 600;
+            line-height: 1.2;
+        }
+
+        #mediaBarConfigurationPage .mediaBarNavItem {
+            display: flex;
+            align-items: center;
+            gap: 13px;
+            width: 100%;
+            padding: 11px 12px;
+            border: 0;
+            border-radius: 10px;
+            background: transparent;
+            box-shadow: inset 2px 0 0 transparent;
+            color: inherit;
+            font: inherit;
+            text-align: left;
+            cursor: pointer;
+            transition: background 0.15s ease;
+        }
+
+        #mediaBarConfigurationPage .mediaBarNavItem:hover {
+            background: rgba(255, 255, 255, 0.05);
+        }
+
+        #mediaBarConfigurationPage .mediaBarNavItem.is-active {
+            background: rgba(0, 164, 220, 0.14);
+            box-shadow: inset 2px 0 0 var(--mb-accent);
+        }
+
+        #mediaBarConfigurationPage .mediaBarNavIcon {
+            flex-shrink: 0;
+            width: 23px;
+            height: 23px;
+            fill: rgba(255, 255, 255, 0.6);
+        }
+
+        #mediaBarConfigurationPage .mediaBarNavItem.is-active .mediaBarNavIcon {
+            fill: var(--mb-accent-soft);
+        }
+
+        #mediaBarConfigurationPage .mediaBarNavText {
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+        }
+
+        #mediaBarConfigurationPage .mediaBarNavLabel {
+            color: rgba(255, 255, 255, 0.86);
+            font-size: 1.02em;
+            line-height: 1.3;
+        }
+
+        #mediaBarConfigurationPage .mediaBarNavItem.is-active .mediaBarNavLabel {
+            color: var(--mb-title);
+        }
+
+        #mediaBarConfigurationPage .mediaBarNavSub {
+            overflow: hidden;
+            color: rgba(255, 255, 255, 0.4);
+            font-size: 0.82em;
+            line-height: 1.2;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        #mediaBarConfigurationPage .mediaBarMain {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+
+        #mediaBarConfigurationPage .mediaBarPanel {
+            display: none;
+        }
+
+        #mediaBarConfigurationPage .mediaBarPanel.is-active {
+            display: block;
+            animation: mediaBarFade 0.18s ease;
+        }
+
+        @keyframes mediaBarFade {
+            from { opacity: 0; transform: translateY(4px); }
+            to { opacity: 1; transform: none; }
+        }
+
+        #mediaBarConfigurationPage .mediaBarCard {
+            margin: 0 0 16px;
+            padding: 4px 22px 20px;
+            border: 1px solid var(--mb-border);
+            border-radius: 16px;
+            background: var(--mb-panel);
+        }
+
+        #mediaBarConfigurationPage .mediaBarCardTitle {
+            margin: 18px 0 14px;
+            color: var(--mb-title);
+            font-size: 1.12em;
+            font-weight: 600;
+        }
+
+        #mediaBarConfigurationPage .mediaBarCardLead {
+            max-width: 70ch;
+            margin: -4px 0 18px;
+            color: var(--mb-muted);
+            line-height: 1.5;
+        }
+
+        #mediaBarConfigurationPage .mediaBarField {
+            margin-bottom: 1.8em;
+        }
+
+        #mediaBarConfigurationPage .mediaBarLabel {
+            display: block;
+            margin-bottom: 0.35em;
+            color: var(--mb-label);
+        }
+
+        #mediaBarConfigurationPage .mediaBarField input[type="text"],
+        #mediaBarConfigurationPage .mediaBarField input[type="url"],
+        #mediaBarConfigurationPage .mediaBarField input[type="password"],
+        #mediaBarConfigurationPage .mediaBarField input[type="number"],
+        #mediaBarConfigurationPage .mediaBarField select {
+            display: block;
+            width: 100%;
+            max-width: 720px;
+            margin: 0;
+            padding: 10px 12px;
+            border: 2px solid var(--mb-field);
+            border-radius: 8px;
+            outline: none;
+            background: var(--mb-field);
+            color: inherit;
+            font-family: inherit;
+            font-size: 1.05em;
+            appearance: none;
+            -webkit-appearance: none;
+        }
+
+        #mediaBarConfigurationPage .mediaBarField input[type="number"] {
+            max-width: 160px;
+        }
+
+        #mediaBarConfigurationPage .mediaBarField select {
+            padding-right: 2.2em;
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ffffff'%3E%3Cpath d='M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z'/%3E%3C/svg%3E");
+            background-repeat: no-repeat;
+            background-position: right 0.5em center;
+            background-size: 1.5em;
+        }
+
+        #mediaBarConfigurationPage .mediaBarField input:focus,
+        #mediaBarConfigurationPage .mediaBarField select:focus {
+            border-color: var(--mb-accent);
+        }
+
+        #mediaBarConfigurationPage .mediaBarHint {
+            max-width: 720px;
+            margin-top: 0.35em;
+            color: var(--mb-muted);
+            font-size: 0.92em;
+            line-height: 1.5;
+        }
+
+        #mediaBarConfigurationPage .mediaBarSwitchRow {
+            display: flex;
+            align-items: flex-start;
+            gap: 16px;
+            margin-bottom: 1.8em;
+        }
+
+        #mediaBarConfigurationPage .mediaBarSwitchText {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+
+        #mediaBarConfigurationPage .mediaBarSwitchTitle {
+            color: var(--mb-text);
+        }
+
+        #mediaBarConfigurationPage .mediaBarSwitchText .mediaBarHint {
+            margin-top: 0.2em;
+        }
+
+        #mediaBarConfigurationPage input[type="checkbox"][data-id] {
+            position: relative;
+            flex-shrink: 0;
+            width: 44px;
+            height: 24px;
+            margin: 1px 0 0;
+            border: 0;
+            border-radius: 999px;
+            outline: none;
+            background: rgba(255, 255, 255, 0.24);
+            cursor: pointer;
+            appearance: none;
+            -webkit-appearance: none;
+            transition: background 0.15s ease;
+        }
+
+        #mediaBarConfigurationPage input[type="checkbox"][data-id]::after {
+            position: absolute;
+            top: 3px;
+            left: 3px;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: #fff;
+            content: "";
+            transition: transform 0.15s ease;
+        }
+
+        #mediaBarConfigurationPage input[type="checkbox"][data-id]:checked {
+            background: var(--mb-accent);
+        }
+
+        #mediaBarConfigurationPage input[type="checkbox"][data-id]:checked::after {
+            transform: translateX(20px);
+        }
+
+        #mediaBarConfigurationPage input[type="checkbox"][data-id]:focus-visible {
+            box-shadow: 0 0 0 2px var(--mb-accent-soft);
+        }
+
+        #mediaBarConfigurationPage .mediaBarRow2 {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+            gap: 0 28px;
+        }
+
+        #mediaBarConfigurationPage .mediaBarRow2 .mediaBarField {
+            min-width: 0;
+        }
+
+        #mediaBarConfigurationPage .mediaBarRow2 input[type="number"] {
+            max-width: 100%;
+        }
+
+        #mediaBarConfigurationPage .mediaBarTestRow {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 12px;
+            margin: 0 0 14px;
+        }
+
+        #mediaBarConfigurationPage .mediaBarButton {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            min-height: 40px;
+            padding: 9px 16px;
+            border: 1px solid var(--mb-border);
+            border-radius: 8px;
+            background: #303030;
+            color: rgba(255, 255, 255, 0.87);
+            font: inherit;
+            font-size: 0.95em;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        #mediaBarConfigurationPage .mediaBarButton:hover {
+            background: #3a3a3a;
+        }
+
+        #mediaBarConfigurationPage .mediaBarButton:disabled {
+            opacity: 0.5;
+            cursor: default;
+        }
+
+        #mediaBarConfigurationPage .mediaBarButtonPrimary {
+            border-color: var(--mb-accent);
+            background: var(--mb-accent);
+            color: #fff;
+        }
+
+        #mediaBarConfigurationPage .mediaBarButtonPrimary:hover {
+            background: #0cb0e8;
+        }
+
+        #mediaBarConfigurationPage .mediaBarTestStatus {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            color: var(--mb-muted);
+            font-size: 0.92em;
+        }
+
+        #mediaBarConfigurationPage .mediaBarTestStatus::before {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: currentColor;
+            content: "";
+        }
+
+        #mediaBarConfigurationPage .mediaBarTestStatus[data-state="ok"] {
+            color: var(--mb-ok);
+        }
+
+        #mediaBarConfigurationPage .mediaBarTestStatus[data-state="pending"] {
+            color: var(--mb-accent-soft);
+        }
+
+        #mediaBarConfigurationPage .mediaBarTestStatus[data-state="error"] {
+            color: #ff8a8a;
+        }
+
+        #mediaBarConfigurationPage .mediaBarSaveBar {
+            position: sticky;
+            bottom: 0;
+            z-index: 5;
+            display: flex;
+            justify-content: flex-end;
+            align-items: center;
+            gap: 12px;
+            margin-top: 18px;
+            padding: 12px 14px;
+            border: 1px solid var(--mb-border);
+            border-radius: 12px;
+            background: rgba(28, 28, 30, 0.92);
+            -webkit-backdrop-filter: blur(8px);
+            backdrop-filter: blur(8px);
+        }
+
+        #mediaBarConfigurationPage .mediaBarSaveBar .mediaBarButtonPrimary {
+            min-width: 110px;
+        }
+
+        @media (max-width: 800px) {
+            #mediaBarConfigurationPage .mediaBarShell {
+                flex-direction: column;
+            }
+
+            #mediaBarConfigurationPage .mediaBarNav {
+                position: static;
+                flex: 0 0 auto;
+                flex-direction: row;
+                width: 100%;
+                overflow-x: auto;
+                gap: 6px;
+            }
+
+            #mediaBarConfigurationPage .mediaBarBrand,
+            #mediaBarConfigurationPage .mediaBarNavSub {
+                display: none;
+            }
+
+            #mediaBarConfigurationPage .mediaBarNavItem {
+                flex-direction: column;
+                align-items: center;
+                gap: 4px;
+                min-width: 78px;
+                box-shadow: none;
+                text-align: center;
+            }
+
+            #mediaBarConfigurationPage .mediaBarNavItem.is-active {
+                box-shadow: inset 0 -2px 0 var(--mb-accent);
+            }
+
+            #mediaBarConfigurationPage .mediaBarRow2 {
+                grid-template-columns: 1fr;
+            }
+
+            #mediaBarConfigurationPage .mediaBarHead {
+                flex-direction: column;
+            }
+
+            #mediaBarConfigurationPage .mediaBarHelp {
+                margin-left: 0;
+            }
+        }
+    </style>
+
+    <div class="content-primary">
+        <div class="mediaBarPage">
+            <form class="mediaBarConfigurationForm">
+                <div class="mediaBarHead">
+                    <div>
+                        <h1 class="mediaBarTitle">Media Bar settings</h1>
+                        <p class="mediaBarLead">Slideshow for the Jellyfin home page. Choose the source, tune the slides and connect Seerr for the trending row.</p>
                     </div>
-                    <div class="inputContainer">
-                        <label class="inputLabel inputLabelUnfocused" for="txtVersionString">Version</label>
-                        <label class="inputLabel inputLabel-float inputLabelUnfocused" for="txtVersionString"></label>
-                        <input id="txtVersionString" type="text" class="emby-input" data-id="txtVersionString" />
-                        <div class="fieldDescription">Which version of the media bar to use. Leave as <code>embedded</code> (recommended): the version built into this plugin, tested to match it, works without internet access. Advanced: enter a release number (like <code>2.4.12.0</code>) to load that exact version from the internet instead.</div>
-                    </div>
-                    <div class="checkboxContainer checkboxContainer-withDescription">
-                        <label class="emby-checkbox-label">
-                            <input type="checkbox" id="chkAllowUnpinnedRefs" is="emby-checkbox" class="emby-checkbox" data-id="chkAllowUnpinnedRefs" />
-                            <span class="checkboxLabel">Get updates early</span>
-                            <span class="checkboxOutline">
-                                <span class="material-icons checkboxIcon checkboxIcon-checked check" aria-hidden="true"></span>
-                                <span class="material-icons checkboxIcon checkboxIcon-unchecked " aria-hidden="true"></span>
-                            </span>
-                        </label>
-                        <div class="fieldDescription">With this on and Version set to <code>main</code> or <code>latest</code>, the media bar loads the developers' newest work-in-progress from the internet. Changes appear on their own within about half a day, before they have been released or fully tested. If something breaks, turn this off to go back to the built-in version.</div>
-                    </div>
-                    <div class="checkboxContainer checkboxContainer-withDescription">
-                        <label class="emby-checkbox-label">
-                            <input type="checkbox" id="chkUseAvatarsFile" is="emby-checkbox" class="emby-checkbox" data-id="chkUseAvatarsFile" />
-                            <span class="checkboxLabel">Use physical avatars file</span>
-                            <span class="checkboxOutline">
-                                <span class="material-icons checkboxIcon checkboxIcon-checked check" aria-hidden="true"></span>
-                                <span class="material-icons checkboxIcon checkboxIcon-unchecked " aria-hidden="true"></span>
-                            </span>
-                        </label>
-                        <div class="fieldDescription">If checked, the plugin will look for a list.txt file in the avatars directory at the root of jellyfin-web.</div>
-                    </div>
-                    <div class="inputContainer">
-                        <label class="inputLabel inputLabelUnfocused" for="txtAvatarsPlaylist">Avatars Playlist</label>
-                        <label class="inputLabel inputLabel-float inputLabelUnfocused" for="txtAvatarsPlaylist"></label>
-                        <input id="txtAvatarsPlaylist" type="text" class="emby-input" data-id="txtAvatarsPlaylist" />
-                        <div class="fieldDescription">If populated, and "Use physical avatars file" is disabled, this is the name of the playlist which is used to populate the media bar.<br />
-                        If empty, the media bar will randomly populate.</div>
-                    </div>
+                    <a class="mediaBarHelp" target="_blank" rel="noreferrer" href="https://github.com/IAmParadox27/jellyfin-plugin-media-bar">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z"/></svg>
+                        <span>Help</span>
+                    </a>
                 </div>
-            </div>
-            <div id="web-config" class="jellyfin-tab-content" style="display: none;">
-                <div>
-                    <div class="inputContainer">
-                        <label class="inputLabel inputLabelUnfocused" for="numShuffleInterval">Shuffle Interval</label>
-                        <label class="inputLabel inputLabel-float inputLabelUnfocused" for="numShuffleInterval"></label>
-                        <input id="numShuffleInterval" type="number" class="emby-input" data-id="numShuffleInterval" />
-                        <div class="fieldDescription">How long (ms) should each slide last before changing to the next? (set to -1 to use default value)</div>
-                    </div>
-                    <div class="inputContainer">
-                        <label class="inputLabel inputLabelUnfocused" for="numRetryInterval">Retry Interval</label>
-                        <label class="inputLabel inputLabel-float inputLabelUnfocused" for="numRetryInterval"></label>
-                        <input id="numRetryInterval" type="number" class="emby-input" data-id="numRetryInterval" />
-                        <div class="fieldDescription">How long (ms) should to wait before trying again after a failed initialization? (set to -1 to use default value)</div>
-                    </div>
-                    <div class="inputContainer">
-                        <label class="inputLabel inputLabelUnfocused" for="numMinSwipeDistance">Min Swipe Distance</label>
-                        <label class="inputLabel inputLabel-float inputLabelUnfocused" for="numMinSwipeDistance"></label>
-                        <input id="numMinSwipeDistance" type="number" class="emby-input" data-id="numMinSwipeDistance" />
-                        <div class="fieldDescription">How far (px) should the user have to swipe before triggering the next/prev slide? (set to -1 to use default value)</div>
-                    </div>
-                    <div class="inputContainer">
-                        <label class="inputLabel inputLabelUnfocused" for="numLoadingCheckInterval">Loading Check Interval</label>
-                        <label class="inputLabel inputLabel-float inputLabelUnfocused" for="numLoadingCheckInterval"></label>
-                        <input id="numLoadingCheckInterval" type="number" class="emby-input" data-id="numLoadingCheckInterval" />
-                        <div class="fieldDescription">How long (ms) between checking whether the login screen or home screen has loaded? (set to -1 to use default value)</div>
-                    </div>
-                    <div class="inputContainer">
-                        <label class="inputLabel inputLabelUnfocused" for="numMaxPlotLength">Max Plot Length</label>
-                        <label class="inputLabel inputLabel-float inputLabelUnfocused" for="numMaxPlotLength"></label>
-                        <input id="numMaxPlotLength" type="number" class="emby-input" data-id="numMaxPlotLength" />
-                        <div class="fieldDescription">How many words should be displayed for the plot on the Media Bar? (set to -1 to use default value)</div>
-                    </div>
-                    <div class="inputContainer" style="display:none;"><!-- Config variable doesn't seem to be used -->
-                        <label class="inputLabel inputLabelUnfocused" for="numMaxMovies">Max Movies</label>
-                        <label class="inputLabel inputLabel-float inputLabelUnfocused" for="numMaxMovies"></label>
-                        <input id="numMaxMovies" type="number" class="emby-input" data-id="numMaxMovies" />
-                        <div class="fieldDescription">? (set to -1 to use default value)</div>
-                    </div>
-                    <div class="inputContainer" style="display:none;"><!-- Config variable doesn't seem to be used -->
-                        <label class="inputLabel inputLabelUnfocused" for="numMaxTvShows">Max TV Shows</label>
-                        <label class="inputLabel inputLabel-float inputLabelUnfocused" for="numMaxTvShows"></label>
-                        <input id="numMaxTvShows" type="number" class="emby-input" data-id="numMaxTvShows" />
-                        <div class="fieldDescription">? (set to -1 to use default value)</div>
-                    </div>
-                    <div class="inputContainer">
-                        <label class="inputLabel inputLabelUnfocused" for="numMaxItems">Max Items</label>
-                        <label class="inputLabel inputLabel-float inputLabelUnfocused" for="numMaxItems"></label>
-                        <input id="numMaxItems" type="number" class="emby-input" data-id="numMaxItems" />
-                        <div class="fieldDescription">Maximum number of items to retrieve from the server, this is also the number of items in the loop? (set to -1 to use default value)</div>
-                    </div>
-                    <div class="inputContainer">
-                        <label class="inputLabel inputLabelUnfocused" for="numPreloadCount">Preload Count</label>
-                        <label class="inputLabel inputLabel-float inputLabelUnfocused" for="numPreloadCount"></label>
-                        <input id="numPreloadCount" type="number" class="emby-input" data-id="numPreloadCount" />
-                        <div class="fieldDescription">Number of slides in the future to load before showing them? This helps with ensuring the image is visible when its ready to be displayed. (set to -1 to use default value)</div>
-                    </div>
-                    <div class="inputContainer">
-                        <label class="inputLabel inputLabelUnfocused" for="numFadeTransitionDuration">Fade Transition Duration</label>
-                        <label class="inputLabel inputLabel-float inputLabelUnfocused" for="numFadeTransitionDuration"></label>
-                        <input id="numFadeTransitionDuration" type="number" class="emby-input" data-id="numFadeTransitionDuration" />
-                        <div class="fieldDescription">How long (ms) should the fade transition take when changing slide? (set to -1 to use default value)</div>
-                    </div>
-                    <div class="checkboxContainer checkboxContainer-withDescription" style="margin-bottom: 1.5em;">
-                        <label class="emby-checkbox-label">
-                            <input data-id="chkSlideAnimationEnabled" id="chkSlideAnimationEnabled" type="checkbox" is="emby-checkbox" class="emby-checkbox">
-                            <span class="checkboxLabel">Slide Animation Enabled?</span>
-                            <span class="checkboxOutline">
-                                <span class="material-icons checkboxIcon checkboxIcon-checked check" aria-hidden="true"></span>
-                                <span class="material-icons checkboxIcon checkboxIcon-unchecked " aria-hidden="true"></span>
+
+                <div class="mediaBarShell">
+                    <nav class="mediaBarNav" aria-label="Media Bar settings sections">
+                        <div class="mediaBarBrand">
+                            <span class="mediaBarBrandMark">
+                                <svg viewBox="0 0 72 56" aria-hidden="true">
+                                    <g fill="none" stroke="#41d7e0" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+                                        <rect x="25" y="4" width="22" height="48" rx="4"/>
+                                        <path d="M16 12 H9 V44 H16"/>
+                                        <path d="M56 12 H63 V44 H56"/>
+                                    </g>
+                                </svg>
                             </span>
-                        </label>
-                        <div class="fieldDescription">Do the slides animate while they're visible? (the zooming in effect, can be quite performance heavy)</div>
-                    </div>
-                    <div class="checkboxContainer checkboxContainer-withDescription" style="margin-bottom: 1.5em;">
-                        <label class="emby-checkbox-label">
-                            <input data-id="chkEnableTrailers" id="chkEnableTrailers" type="checkbox" is="emby-checkbox" class="emby-checkbox">
-                            <span class="checkboxLabel">Enable Trailers?</span>
-                            <span class="checkboxOutline">
-                                <span class="material-icons checkboxIcon checkboxIcon-checked check" aria-hidden="true"></span>
-                                <span class="material-icons checkboxIcon checkboxIcon-unchecked " aria-hidden="true"></span>
+                            <span class="mediaBarBrandName">Media Bar</span>
+                        </div>
+
+                        <button type="button" class="mediaBarNavItem is-active" data-tab="general">
+                            <svg class="mediaBarNavIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg>
+                            <span class="mediaBarNavText">
+                                <span class="mediaBarNavLabel">General</span>
+                                <span class="mediaBarNavSub">Startup and source</span>
                             </span>
-                        </label>
-                        <div class="fieldDescription">Enable trailer playback on the media bar slides?</div>
-                    </div>
-                    <div class="checkboxContainer checkboxContainer-withDescription" style="margin-bottom: 1.5em;">
-                        <label class="emby-checkbox-label">
-                            <input data-id="chkSyncPageBackdrop" id="chkSyncPageBackdrop" type="checkbox" is="emby-checkbox" class="emby-checkbox">
-                            <span class="checkboxLabel">Sync Page Backdrop?</span>
-                            <span class="checkboxOutline">
-                                <span class="material-icons checkboxIcon checkboxIcon-checked check" aria-hidden="true"></span>
-                                <span class="material-icons checkboxIcon checkboxIcon-unchecked " aria-hidden="true"></span>
+                        </button>
+
+                        <button type="button" class="mediaBarNavItem" data-tab="web-config">
+                            <svg class="mediaBarNavIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 8v8l5-4-5-4zm9-5H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V5h14v14z"/></svg>
+                            <span class="mediaBarNavText">
+                                <span class="mediaBarNavLabel">Web Config</span>
+                                <span class="mediaBarNavSub">Slides and playback</span>
                             </span>
-                        </label>
-                        <div class="fieldDescription">Sync the page backdrop with the media bar slide?</div>
-                    </div>
+                        </button>
+
+                        <button type="button" class="mediaBarNavItem" data-tab="trending">
+                            <svg class="mediaBarNavIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 6l2.29 2.29-4.88 4.88-4-4L2 16.59 3.41 18l6-6 4 4 6.3-6.29L22 12V6z"/></svg>
+                            <span class="mediaBarNavText">
+                                <span class="mediaBarNavLabel">Trending</span>
+                                <span class="mediaBarNavSub">Seerr and TMDb</span>
+                            </span>
+                        </button>
+                    </nav>
+
+                    <main class="mediaBarMain">
+                        <section id="general" class="mediaBarPanel is-active">
+                            <div class="mediaBarCard">
+                                <h2 class="mediaBarCardTitle">Status</h2>
+                                <div class="mediaBarField">
+                                    <label class="mediaBarLabel" for="enabledSelect">Media bar</label>
+                                    <select id="enabledSelect" data-id="enabledSelect">
+                                        <option value="Enabled">Enabled</option>
+                                        <option value="Disabled">Disabled</option>
+                                    </select>
+                                    <div class="mediaBarHint">Whether the media bar should appear or not.</div>
+                                </div>
+                            </div>
+
+                            <div class="mediaBarCard">
+                                <h2 class="mediaBarCardTitle">Version</h2>
+                                <div class="mediaBarField">
+                                    <label class="mediaBarLabel" for="txtVersionString">Version</label>
+                                    <input id="txtVersionString" data-id="txtVersionString" type="text" value="embedded" />
+                                    <div class="mediaBarHint">Leave as <code>embedded</code> (recommended): the version built into this plugin, tested to match it, works without internet access. Advanced: enter a release number (like <code>2.4.12.0</code>) to load that exact version from the internet instead.</div>
+                                </div>
+                                <div class="mediaBarSwitchRow">
+                                    <div class="mediaBarSwitchText">
+                                        <div class="mediaBarSwitchTitle">Get updates early</div>
+                                        <div class="mediaBarHint">With this on and Version set to <code>main</code> or <code>latest</code>, the media bar loads the developers' newest work-in-progress from the internet. Changes appear on their own within about half a day, before they have been released or fully tested. If something breaks, turn this off to go back to the built-in version.</div>
+                                    </div>
+                                    <input type="checkbox" data-id="chkAllowUnpinnedRefs" aria-label="Get updates early" />
+                                </div>
+                            </div>
+
+                            <div class="mediaBarCard">
+                                <h2 class="mediaBarCardTitle">Library source</h2>
+                                <div class="mediaBarSwitchRow">
+                                    <div class="mediaBarSwitchText">
+                                        <div class="mediaBarSwitchTitle">Use physical avatars file</div>
+                                        <div class="mediaBarHint">If checked, the plugin will look for a list.txt file in the avatars directory at the root of jellyfin-web.</div>
+                                    </div>
+                                    <input type="checkbox" data-id="chkUseAvatarsFile" aria-label="Use physical avatars file" />
+                                </div>
+                                <div class="mediaBarField" style="margin-bottom:0">
+                                    <label class="mediaBarLabel" for="txtAvatarsPlaylist">Avatars Playlist</label>
+                                    <input id="txtAvatarsPlaylist" data-id="txtAvatarsPlaylist" type="text" />
+                                    <div class="mediaBarHint">If populated, and "Use physical avatars file" is disabled, this is the name of the playlist which is used to populate the media bar. If empty, the media bar will randomly populate.</div>
+                                </div>
+                            </div>
+                        </section>
+
+                        <section id="web-config" class="mediaBarPanel">
+                            <div class="mediaBarCard">
+                                <h2 class="mediaBarCardTitle">Slides</h2>
+                                <div class="mediaBarRow2">
+                                    <div class="mediaBarField">
+                                        <label class="mediaBarLabel" for="numShuffleInterval">Shuffle Interval</label>
+                                        <input id="numShuffleInterval" data-id="numShuffleInterval" type="number" />
+                                        <div class="mediaBarHint">How long (ms) should each slide last before changing to the next? (set to -1 to use default value)</div>
+                                    </div>
+                                    <div class="mediaBarField">
+                                        <label class="mediaBarLabel" for="numFadeTransitionDuration">Fade Transition Duration</label>
+                                        <input id="numFadeTransitionDuration" data-id="numFadeTransitionDuration" type="number" />
+                                        <div class="mediaBarHint">How long (ms) should the fade transition take when changing slide? (set to -1 to use default value)</div>
+                                    </div>
+                                    <div class="mediaBarField">
+                                        <label class="mediaBarLabel" for="numPreloadCount">Preload Count</label>
+                                        <input id="numPreloadCount" data-id="numPreloadCount" type="number" />
+                                        <div class="mediaBarHint">Number of slides in the future to load before showing them. (set to -1 to use default value)</div>
+                                    </div>
+                                    <div class="mediaBarField">
+                                        <label class="mediaBarLabel" for="numMaxItems">Max Items</label>
+                                        <input id="numMaxItems" data-id="numMaxItems" type="number" />
+                                        <div class="mediaBarHint">Maximum number of items to retrieve from the server, this is also the number of items in the loop? (set to -1 to use default value)</div>
+                                    </div>
+                                </div>
+                                <div class="mediaBarSwitchRow">
+                                    <div class="mediaBarSwitchText">
+                                        <div class="mediaBarSwitchTitle">Slide Animation Enabled?</div>
+                                        <div class="mediaBarHint">Do the slides animate while they're visible? (the zooming in effect, can be quite performance heavy)</div>
+                                    </div>
+                                    <input type="checkbox" data-id="chkSlideAnimationEnabled" aria-label="Slide Animation Enabled" />
+                                </div>
+                            </div>
+
+                            <div class="mediaBarCard">
+                                <h2 class="mediaBarCardTitle">Behavior</h2>
+                                <div class="mediaBarRow2">
+                                    <div class="mediaBarField">
+                                        <label class="mediaBarLabel" for="numRetryInterval">Retry Interval</label>
+                                        <input id="numRetryInterval" data-id="numRetryInterval" type="number" />
+                                        <div class="mediaBarHint">How long (ms) should to wait before trying again after a failed initialization? (set to -1 to use default value)</div>
+                                    </div>
+                                    <div class="mediaBarField">
+                                        <label class="mediaBarLabel" for="numMinSwipeDistance">Min Swipe Distance</label>
+                                        <input id="numMinSwipeDistance" data-id="numMinSwipeDistance" type="number" />
+                                        <div class="mediaBarHint">How far (px) should the user have to swipe before triggering the next/prev slide? (set to -1 to use default value)</div>
+                                    </div>
+                                    <div class="mediaBarField">
+                                        <label class="mediaBarLabel" for="numLoadingCheckInterval">Loading Check Interval</label>
+                                        <input id="numLoadingCheckInterval" data-id="numLoadingCheckInterval" type="number" />
+                                        <div class="mediaBarHint">How long (ms) between checking whether the login screen or home screen has loaded? (set to -1 to use default value)</div>
+                                    </div>
+                                    <div class="mediaBarField">
+                                        <label class="mediaBarLabel" for="numMaxPlotLength">Max Plot Length</label>
+                                        <input id="numMaxPlotLength" data-id="numMaxPlotLength" type="number" />
+                                        <div class="mediaBarHint">How many words should be displayed for the plot on the Media Bar? (set to -1 to use default value)</div>
+                                    </div>
+                                </div>
+                                <div class="mediaBarSwitchRow">
+                                    <div class="mediaBarSwitchText">
+                                        <div class="mediaBarSwitchTitle">Enable Trailers?</div>
+                                        <div class="mediaBarHint">Enable trailer playback on the media bar slides?</div>
+                                    </div>
+                                    <input type="checkbox" data-id="chkEnableTrailers" aria-label="Enable Trailers" />
+                                </div>
+                                <div class="mediaBarSwitchRow" style="margin-bottom:0">
+                                    <div class="mediaBarSwitchText">
+                                        <div class="mediaBarSwitchTitle">Sync Page Backdrop?</div>
+                                        <div class="mediaBarHint">Sync the page backdrop with the media bar slide?</div>
+                                    </div>
+                                    <input type="checkbox" data-id="chkSyncPageBackdrop" aria-label="Sync Page Backdrop" />
+                                </div>
+                            </div>
+                        </section>
+
+                        <section id="trending" class="mediaBarPanel">
+                            <div class="mediaBarCard">
+                                <h2 class="mediaBarCardTitle">Trending</h2>
+                                <p class="mediaBarCardLead">Uses the Seerr trending list and shows only titles that exist in your library. When it finds nothing, the bar falls back to the playlist or the library.</p>
+                                <div class="mediaBarSwitchRow">
+                                    <div class="mediaBarSwitchText">
+                                        <div class="mediaBarSwitchTitle">Show trending titles</div>
+                                        <div class="mediaBarHint">The ranking comes from Seerr and TMDb. Nothing outside your library appears, and there is no request button.</div>
+                                    </div>
+                                    <input type="checkbox" data-id="chkTrendingEnabled" aria-label="Show trending titles" />
+                                </div>
+                                <div class="mediaBarField">
+                                    <label class="mediaBarLabel" for="txtTrendingUrl">Seerr address</label>
+                                    <input id="txtTrendingUrl" data-id="txtTrendingUrl" type="url" placeholder="http://seerr:5055" />
+                                    <div class="mediaBarHint">Base address, without <code>/api/v1</code>. Use the address the Jellyfin server can reach, not the browser.</div>
+                                </div>
+                                <div class="mediaBarField">
+                                    <label class="mediaBarLabel" for="txtTrendingApiKey">API key</label>
+                                    <input id="txtTrendingApiKey" data-id="txtTrendingApiKey" type="password" autocomplete="new-password" />
+                                    <div class="mediaBarHint">Seerr &gt; Settings &gt; General &gt; API Key. Stored on the server. The bar and non-admin users never see it; this admin page shows it masked.</div>
+                                </div>
+                                <div class="mediaBarRow2">
+                                    <div class="mediaBarField">
+                                        <label class="mediaBarLabel" for="selTrendingWindow">Period</label>
+                                        <select id="selTrendingWindow" data-id="selTrendingWindow">
+                                            <option value="day">Today</option>
+                                            <option value="week">This week</option>
+                                        </select>
+                                        <div class="mediaBarHint">Today is the last 24 hours. This week covers the last 7 days and is more stable for a library.</div>
+                                    </div>
+                                    <div class="mediaBarField">
+                                        <label class="mediaBarLabel" for="numTrendingPages">Pages to scan</label>
+                                        <input id="numTrendingPages" data-id="numTrendingPages" type="number" min="1" max="5" />
+                                        <div class="mediaBarHint">Each page has up to 20 titles. More pages find more matches but take longer.</div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="mediaBarCard">
+                                <h2 class="mediaBarCardTitle">Connection</h2>
+                                <p class="mediaBarCardLead">Save the settings and ask Seerr for the current list. Only titles in your library are shown.</p>
+                                <div class="mediaBarTestRow">
+                                    <button id="testTrending" type="button" class="mediaBarButton" disabled>Save and test connection</button>
+                                    <div id="trendingTestStatus" class="mediaBarTestStatus" role="status"></div>
+                                </div>
+                                <div class="mediaBarHint">The bar uses the last good list for up to 24 hours if Seerr is offline.</div>
+                            </div>
+                        </section>
+
+                        <div class="mediaBarSaveBar">
+                            <button id="saveConfig" type="button" class="mediaBarButton mediaBarButtonPrimary" disabled>Save</button>
+                        </div>
+                    </main>
                 </div>
-            </div>
-            <br />
-            <button id="saveConfig" is="emby-button" type="submit" class="emby-button raised button-submit block">
-                <span>Save</span>
-            </button>
-        </form>
+
+                <input type="hidden" data-id="numMaxMovies" id="numMaxMovies" />
+                <input type="hidden" data-id="numMaxTvShows" id="numMaxTvShows" />
+            </form>
+        </div>
     </div>
 </div>
 </body>

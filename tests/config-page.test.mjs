@@ -16,6 +16,11 @@ const SERVER_CONFIG = {
   AllowUnpinnedRefs: true,
   AvatarsPlaylist: "Minha Lista",
   VersionString: "embedded",
+  TrendingEnabled: true,
+  TrendingUrl: "http://seerr:5055",
+  TrendingApiKey: "chave-servidor",
+  TrendingWindow: "week",
+  TrendingPages: 4,
   WebConfig: {
     ImageSvgs: {
       ImdbLogo: "<svg>imdb</svg>",
@@ -464,6 +469,384 @@ const SCENARIOS = {
     );
     write(true, {});
   },
+
+  "carrega os campos do trending": async () => {
+    await waitFor(
+      () =>
+        document.querySelector("[data-id=txtTrendingUrl]").value ===
+        "http://seerr:5055",
+      4000,
+      "campos do trending",
+    );
+
+    assert.equal(
+      document.querySelector("[data-id=chkTrendingEnabled]").checked,
+      true,
+      "TrendingEnabled",
+    );
+    assert.equal(
+      document.querySelector("[data-id=txtTrendingUrl]").value,
+      "http://seerr:5055",
+      "TrendingUrl",
+    );
+    assert.equal(
+      document.querySelector("[data-id=txtTrendingApiKey]").value,
+      "chave-servidor",
+      "TrendingApiKey",
+    );
+    assert.equal(
+      document.querySelector("[data-id=selTrendingWindow]").value,
+      "week",
+      "TrendingWindow",
+    );
+    assert.equal(
+      document.querySelector("[data-id=numTrendingPages]").value,
+      "4",
+      "TrendingPages",
+    );
+    write(true, {});
+  },
+
+  "salva os campos do trending": async () => {
+    await waitFor(
+      () =>
+        document.querySelector("[data-id=txtTrendingUrl]").value ===
+        "http://seerr:5055",
+      4000,
+      "formulario preenchido",
+    );
+
+    document.querySelector("[data-id=chkTrendingEnabled]").checked = false;
+    document.querySelector("[data-id=txtTrendingUrl]").value =
+      "http://outro:5055";
+    document.querySelector("[data-id=txtTrendingApiKey]").value = "nova-chave";
+    document.querySelector("[data-id=selTrendingWindow]").value = "day";
+    document.querySelector("[data-id=numTrendingPages]").value = "2";
+
+    const save = document.querySelector("#saveConfig");
+    await waitFor(() => !save.disabled, 4000, "save habilitado");
+    save.click();
+    await waitFor(() => window.__saved.length === 1, 4000, "envio");
+
+    const { config } = window.__saved[0];
+    assert.equal(config.TrendingEnabled, false, "TrendingEnabled");
+    assert.equal(config.TrendingUrl, "http://outro:5055", "TrendingUrl");
+    assert.equal(config.TrendingApiKey, "nova-chave", "TrendingApiKey");
+    assert.equal(config.TrendingWindow, "day", "TrendingWindow");
+    assert.equal(config.TrendingPages, 2, "TrendingPages");
+    write(true, {});
+  },
+
+  "chave do seerr fica mascarada": async () => {
+    await waitFor(
+      () =>
+        document.querySelector("[data-id=txtTrendingUrl]").value ===
+        "http://seerr:5055",
+      4000,
+      "formulario preenchido",
+    );
+
+    const key = document.querySelector("[data-id=txtTrendingApiKey]");
+    assert.equal(key.type, "password", "campo da chave nao e password");
+    assert.equal(
+      JSON.stringify(window.MediaBarConfig).includes("chave-servidor"),
+      false,
+      "chave apareceu no config da home",
+    );
+    write(true, {});
+  },
+
+  "teste salva antes de chamar o endpoint": async () => {
+    await waitFor(
+      () =>
+        document.querySelector("[data-id=txtTrendingUrl]").value ===
+        "http://seerr:5055",
+      4000,
+      "formulario preenchido",
+    );
+
+    document.querySelector("[data-id=txtTrendingUrl]").value =
+      "http://teste:5055";
+    document.querySelector("#testTrending").click();
+    await waitFor(() => window.__ajaxCalls.length === 1, 4000, "ajax");
+
+    assert.equal(window.__saved.length, 1, "nao salvou antes de testar");
+    assert.equal(
+      window.__saved[0].config.TrendingUrl,
+      "http://teste:5055",
+      "testou um formulario pela metade",
+    );
+    assert.equal(window.__ajaxCalls[0].type, "POST", "metodo do teste");
+    assert.equal(
+      window.__ajaxCalls[0].url.includes("MediaBar/Trending/Refresh"),
+      true,
+      "url do teste",
+    );
+    assert.equal(
+      window.__ajaxCalls[0].dataType,
+      "json",
+      "resposta do teste sem dataType",
+    );
+    assert.equal(window.__processed, 0, "teste recarregou o dashboard");
+    write(true, {});
+  },
+
+  "teste com sucesso mostra os contadores": async () => {
+    await waitFor(
+      () => !document.querySelector("#testTrending").disabled,
+      4000,
+      "teste habilitado",
+    );
+
+    window.__ajaxResult = {
+      configured: true,
+      reachable: true,
+      candidates: 20,
+      matched: 5,
+    };
+    document.querySelector("#testTrending").click();
+    await waitFor(
+      () =>
+        document
+          .querySelector("#trendingTestStatus")
+          .textContent.includes("20 trending"),
+      4000,
+      "status do teste",
+    );
+    assert.equal(
+      document
+        .querySelector("#trendingTestStatus")
+        .textContent.includes("5 in your library"),
+      true,
+      "contador da biblioteca",
+    );
+    write(true, {});
+  },
+
+  "teste com erro do seerr mostra o erro": async () => {
+    await waitFor(
+      () => !document.querySelector("#testTrending").disabled,
+      4000,
+      "teste habilitado",
+    );
+
+    window.__ajaxResult = {
+      configured: true,
+      reachable: false,
+      error: "HTTP 401",
+    };
+    document.querySelector("#testTrending").click();
+    await waitFor(
+      () =>
+        document
+          .querySelector("#trendingTestStatus")
+          .textContent.includes("HTTP 401"),
+      4000,
+      "erro do teste",
+    );
+    assert.equal(
+      document
+        .querySelector("#trendingTestStatus")
+        .textContent.includes("chave-servidor"),
+      false,
+      "o status vazou a chave",
+    );
+    write(true, {});
+  },
+
+  "teste sem conexao mostra indisponivel": async () => {
+    await waitFor(
+      () => !document.querySelector("#testTrending").disabled,
+      4000,
+      "teste habilitado",
+    );
+
+    window.__ajaxResult = {
+      configured: true,
+      reachable: false,
+      error: "unreachable",
+    };
+    document.querySelector("#testTrending").click();
+    await waitFor(
+      () =>
+        document.querySelector("#trendingTestStatus").textContent ===
+        "Seerr is unreachable.",
+      4000,
+      "status sem conexao",
+    );
+
+    await waitFor(
+      () => !document.querySelector("#testTrending").disabled,
+      4000,
+      "teste habilitado de novo",
+    );
+    window.__ajaxResult = {
+      configured: true,
+      reachable: false,
+      error: "timeout",
+    };
+    document.querySelector("#testTrending").click();
+    await waitFor(
+      () =>
+        document.querySelector("#trendingTestStatus").textContent ===
+        "Seerr timed out.",
+      4000,
+      "status de tempo esgotado",
+    );
+    write(true, {});
+  },
+
+  "teste com excecao mostra falha generica": async () => {
+    await waitFor(
+      () => !document.querySelector("#testTrending").disabled,
+      4000,
+      "teste habilitado",
+    );
+
+    window.__ajaxFailure = true;
+    document.querySelector("#testTrending").click();
+    await waitFor(
+      () =>
+        document.querySelector("#trendingTestStatus").textContent ===
+        "Connection failed.",
+      4000,
+      "falha generica",
+    );
+    write(true, {});
+  },
+
+  "teste falha no save nao chama o endpoint": async () => {
+    await waitFor(
+      () => !document.querySelector("#testTrending").disabled,
+      4000,
+      "teste habilitado",
+    );
+
+    window.__saveFailure = true;
+    document.querySelector("#testTrending").click();
+    await waitFor(
+      () =>
+        document
+          .querySelector("#trendingTestStatus")
+          .textContent.includes("Connection failed"),
+      4000,
+      "falha do save",
+    );
+    assert.equal(window.__ajaxCalls.length, 0, "chamou o endpoint sem salvar");
+    write(true, {});
+  },
+
+  "teste fica desabilitado durante e volta": async () => {
+    await waitFor(
+      () => !document.querySelector("#testTrending").disabled,
+      4000,
+      "teste habilitado",
+    );
+
+    window.__ajaxDelay = 600;
+    document.querySelector("#testTrending").click();
+    await waitFor(() => window.__ajaxCalls.length === 1, 4000, "ajax");
+    assert.equal(
+      document.querySelector("#testTrending").disabled,
+      true,
+      "teste habilitado durante o teste",
+    );
+    assert.equal(
+      document.querySelector("#saveConfig").disabled,
+      true,
+      "save habilitado durante o teste",
+    );
+    await waitFor(
+      () => !document.querySelector("#testTrending").disabled,
+      4000,
+      "teste reabilitado",
+    );
+    assert.equal(
+      document.querySelector("#saveConfig").disabled,
+      false,
+      "save nao voltou",
+    );
+    write(true, {});
+  },
+
+  "teste bloqueado antes do load": async () => {
+    const test = document.querySelector("#testTrending");
+    assert.equal(test.disabled, true, "teste habilitado antes do load");
+    await waitFor(() => !test.disabled, 4000, "teste habilitado depois do load");
+    write(true, {});
+  },
+
+  "tres abas e a nav acompanham": async () => {
+    await waitFor(
+      () =>
+        document.querySelector("[data-id=txtTrendingUrl]").value ===
+        "http://seerr:5055",
+      4000,
+      "formulario preenchido",
+    );
+
+    const nav = Array.from(
+      document.querySelectorAll(".mediaBarNavItem[data-tab]"),
+    );
+    assert.equal(nav.length, 3, "itens da nav");
+    assert.equal(
+      JSON.stringify(nav.map((item) => item.dataset.tab)),
+      JSON.stringify(["general", "web-config", "trending"]),
+      "abas da nav",
+    );
+
+    const panels = Array.from(document.querySelectorAll(".mediaBarPanel"));
+    assert.equal(
+      JSON.stringify(panels.map((panel) => panel.id)),
+      JSON.stringify(["general", "web-config", "trending"]),
+      "paineis",
+    );
+
+    const trending = document.querySelector(
+      '.mediaBarNavItem[data-tab="trending"]',
+    );
+    trending.click();
+    assert.equal(
+      document.getElementById("trending").style.display,
+      "block",
+      "trending nao abriu",
+    );
+    assert.equal(
+      document.getElementById("general").style.display,
+      "none",
+      "geral nao fechou",
+    );
+    assert.equal(
+      document.getElementById("web-config").style.display,
+      "none",
+      "web config nao fechou",
+    );
+    assert.equal(trending.classList.contains("is-active"), true, "nav ativa");
+
+    const general = document.querySelector(
+      '.mediaBarNavItem[data-tab="general"]',
+    );
+    general.click();
+    assert.equal(
+      document.getElementById("general").style.display,
+      "block",
+      "geral nao voltou",
+    );
+    assert.equal(general.classList.contains("is-active"), true, "nav geral");
+    assert.equal(
+      trending.classList.contains("is-active"),
+      false,
+      "nav antiga continuou ativa",
+    );
+    write(true, {});
+  },
+
+  "saveConfig fica na barra de salvar": async () => {
+    const bar = document.querySelector(".mediaBarSaveBar");
+    assert.ok(bar, "barra de salvar ausente");
+    assert.ok(bar.querySelector("#saveConfig"), "save fora da barra");
+    write(true, {});
+  },
 };
 
 const CONFIG_HTML = await readFile(
@@ -476,6 +859,7 @@ const SCENARIO_FLAGS = {
   "reabilita com a config desabilitada": { serverEnabled: "Disabled" },
   "save bloqueado antes do load": { loadDelay: 800 },
   "save continua bloqueado se o load falhar": { loadFailure: true },
+  "teste bloqueado antes do load": { loadDelay: 800 },
 };
 
 const FAKES = (scenario) => {
@@ -485,7 +869,7 @@ const FAKES = (scenario) => {
     : "";
   const mediaBarConfig = flags.skipMediaBarConfig
     ? ""
-    : "window.MediaBarConfig = structuredClone(window.__serverConfig);";
+    : `window.MediaBarConfig = Object.assign(structuredClone(window.__serverConfig.WebConfig), { Enabled: window.__serverConfig.Enabled });`;
 
   return `<script>
 window.__scenario = ${JSON.stringify(scenario)};
@@ -496,6 +880,11 @@ ${serverEnabled}
 ${mediaBarConfig}
 window.__loadDelay = ${flags.loadDelay || 0};
 window.__loadFailure = ${Boolean(flags.loadFailure)};
+window.__saveFailure = false;
+window.__ajaxFailure = false;
+window.__ajaxDelay = 0;
+window.__ajaxResult = { configured: true, reachable: true, candidates: 20, matched: 5 };
+window.__ajaxCalls = [];
 window.Dashboard = {
   showLoadingMsg() {},
   hideLoadingMsg() {},
@@ -505,6 +894,7 @@ window.Dashboard = {
 };
 window.ApiClient = {
   isLoggedIn: () => false,
+  getUrl: (value) => "/" + value,
   getPluginConfiguration(id) {
     window.__loadId = id;
     const respond = () => {
@@ -526,7 +916,31 @@ window.ApiClient = {
   },
   updatePluginConfiguration(id, config) {
     window.__saved.push({ id, config: structuredClone(config) });
+    if (window.__saveFailure) return Promise.reject(new Error("falha de teste"));
     return Promise.resolve();
+  },
+  ajax(options) {
+    window.__ajaxCalls.push(options);
+    const respond = () => {
+      if (window.__ajaxFailure) throw new Error("falha de ajax");
+      const data = structuredClone(window.__ajaxResult);
+      if (options.dataType === "json") return data;
+      return new Response(JSON.stringify(data), {
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+    if (window.__ajaxDelay > 0) {
+      return new Promise((resolve, reject) => {
+        setTimeout(() => {
+          try {
+            resolve(respond());
+          } catch (error) {
+            reject(error);
+          }
+        }, window.__ajaxDelay);
+      });
+    }
+    return Promise.resolve().then(respond);
   },
 };
 </script>`;
