@@ -467,3 +467,13 @@ Decisão do dono: publicar contra o Jellyfin 12.0.0 (`targetAbi 12.0.0.0`) para 
 - Catálogo: `manifest.json` na raiz, repositório `https://raw.githubusercontent.com/iMund/jellyfin-plugin-media-bar/main/manifest.json`.
 - Ordem: release com o zip, MD5 do asset como publicado, entrada nova no topo do manifest (mantendo a 3.0.4.0), commit do manifest, teste num Jellyfin limpo pelo catálogo, produção.
 - README: catálogo como caminho principal, zip como alternativa e aviso de dono dos arquivos (chown no Linux, PUID/PGID no Docker).
+
+### 16.1 Publicação
+
+- Commits: `914738f` (servidor), `04a2d8c` (barra e painel), `b73375f` (pacote 3.1.0.0 para 12.0), `00b5b04` (manifest), enviados para `main`; tag anotada `v3.1.0.0`.
+- Release: https://github.com/iMund/jellyfin-plugin-media-bar/releases/tag/v3.1.0.0 com `MediaBar-12.0.0.zip`; MD5 `3bc2410acc992d68ff417e1a574df40d`, SHA256 `febec08c6beec9b85b9fe80c02e0c5459643bf1c829c5167516f99a1b5acb9cb`; o asset baixado de volta confere com o zip local.
+- Manifest: `3.1.0.0` no topo, `targetAbi 12.0.0.0`, mantendo `3.0.4.0`; version e targetAbi conferem com o `meta.json` do zip e o checksum com o asset publicado.
+- Jellyfin 12.4 limpo (container temporário no servidor de produção, volume próprio): o catálogo viu `3.1.0.0`, instalou pelo catálogo, a pasta `Media Bar_3.1.0.0` foi criada pelo próprio Jellyfin (dono 0:0 no container) e o plugin ficou `Active` depois de reiniciar. Container e volume removidos.
+- Produção: `MediaBar_3.0.4.0` movida para `plugins-backup/MediaBar_3.0.4.0-20261207-154237`; `MediaBar_3.1.0.0` extraída com dono `1000:1000`; DLL igual à do zip; `Loaded plugin: Media Bar 3.1.0.0`; `/web/index.html` com `v=3.1.0.0`; JS e CSS 200; `WebConfig`, `Trending` e `Trending/Refresh` anônimos 401; arquivo inexistente 404.
+- Pendente do dono: em produção, abrir a configuração, ligar o Trending, digitar a URL e a chave do Seerr e testar; depois conferir a barra na home logado.
+- O dono acrescentou o crédito aos autores originais no manifest (`170888c`), já em `main`; a versão e o checksum da 3.1.0.0 não mudaram.
