@@ -1,8 +1,13 @@
 ﻿using System.Reflection;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using Jellyfin.Plugin.MediaBar.Configuration;
+using Jellyfin.Plugin.MediaBar.Model;
+using Jellyfin.Plugin.MediaBar.Services;
+using MediaBrowser.Common.Api;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Jellyfin.Plugin.MediaBar.Controllers
@@ -10,6 +15,13 @@ namespace Jellyfin.Plugin.MediaBar.Controllers
     [Route("[controller]")]
     public class MediaBarController : ControllerBase
     {
+        private readonly ITrendingService? _trendingService;
+
+        public MediaBarController(ITrendingService? trendingService = null)
+        {
+            _trendingService = trendingService;
+        }
+
         [HttpGet("{file}")]
         public ActionResult GetFile([FromRoute] string file)
         {
@@ -62,6 +74,45 @@ namespace Jellyfin.Plugin.MediaBar.Controllers
         public ActionResult<WebConfig> GetWebConfig()
         {
             return Ok(MediaBarPlugin.Instance.Configuration.WebConfig);
+        }
+
+        [Authorize]
+        [HttpGet("Trending")]
+        public ActionResult<TrendingResponse> GetTrending()
+        {
+            if (_trendingService is null)
+            {
+                return StatusCode(StatusCodes.Status503ServiceUnavailable);
+            }
+
+            if (CurrentUserId() is not Guid userId)
+            {
+                return Unauthorized();
+            }
+
+            Response.Headers.CacheControl = "no-store";
+            return Ok(_trendingService.GetCurrent(userId));
+        }
+
+        [Authorize(Policy = Policies.RequiresElevation)]
+        [HttpPost("Trending/Refresh")]
+        public async Task<ActionResult<TrendingRefreshResult>> RefreshTrending(
+            CancellationToken cancellationToken)
+        {
+            if (_trendingService is null)
+            {
+                return StatusCode(StatusCodes.Status503ServiceUnavailable);
+            }
+
+            return Ok(await _trendingService.RefreshAsync(true, cancellationToken));
+        }
+
+        private Guid? CurrentUserId()
+        {
+            string? raw = User?.FindFirst("Jellyfin-UserId")?.Value
+                ?? User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+
+            return Guid.TryParse(raw, out Guid userId) ? userId : null;
         }
 
         public static bool IfNoneMatchMatches(string? header, string etag)

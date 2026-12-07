@@ -1,4 +1,6 @@
-﻿using Jellyfin.Plugin.MediaBar.Services;
+﻿using System;
+using System.Net;
+using Jellyfin.Plugin.MediaBar.Services;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Plugins;
 using Microsoft.Extensions.DependencyInjection;
@@ -7,8 +9,29 @@ namespace Jellyfin.Plugin.MediaBar
 {
     public class PluginServiceRegistrator : IPluginServiceRegistrator
     {
+        public static void ConfigureSeerrClient(IServiceCollection serviceCollection)
+        {
+            serviceCollection
+                .AddHttpClient("MediaBarSeerr", client =>
+                {
+                    client.MaxResponseContentBufferSize = 2 * 1024 * 1024;
+                    client.Timeout = TimeSpan.FromSeconds(10);
+                })
+                .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+                {
+                    AllowAutoRedirect = false,
+                    AutomaticDecompression = DecompressionMethods.All,
+                });
+        }
+
         public void RegisterServices(IServiceCollection serviceCollection, IServerApplicationHost applicationHost)
         {
+            ConfigureSeerrClient(serviceCollection);
+            serviceCollection.AddSingleton<ISeerrClient, SeerrClient>();
+            serviceCollection.AddSingleton<ITrendingConfigurationProvider, PluginTrendingConfigurationProvider>();
+            serviceCollection.AddSingleton<ITrendingLibraryLookup, JellyfinTrendingLibraryLookup>();
+            serviceCollection.AddSingleton<ITrendingCacheStore, FileTrendingCacheStore>();
+            serviceCollection.AddSingleton<ITrendingService, TrendingService>();
         }
     }
 }

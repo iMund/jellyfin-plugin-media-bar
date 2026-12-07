@@ -1,4 +1,7 @@
-﻿using MediaBrowser.Model.Plugins;
+﻿using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using MediaBrowser.Model.Plugins;
 
 namespace Jellyfin.Plugin.MediaBar.Configuration
 {
@@ -83,7 +86,111 @@ namespace Jellyfin.Plugin.MediaBar.Configuration
         public bool UseAvatarsFile { get; set; } = true;
 
         public string AvatarsPlaylist { get; set; } = string.Empty;
-        
+
+        public bool TrendingEnabled { get; set; } = false;
+
+        public string TrendingUrl { get; set; } = string.Empty;
+
+        public string TrendingApiKey { get; set; } = string.Empty;
+
+        public string TrendingWindow { get; set; } = "day";
+
+        public int TrendingPages { get; set; } = 3;
+
+        public static string? NormalizeTrendingBaseUrl(string? url)
+        {
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                return null;
+            }
+
+            url = url.Trim();
+
+            if (url.Contains('%', StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            if (url.Contains("/../", StringComparison.Ordinal) ||
+                url.EndsWith("/..", StringComparison.Ordinal) ||
+                !Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
+            {
+                return null;
+            }
+
+            if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.Ordinal) &&
+                !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            if (uri.UserInfo.Length > 0 ||
+                uri.Query.Length > 0 ||
+                uri.Fragment.Length > 0 ||
+                string.IsNullOrEmpty(uri.Host))
+            {
+                return null;
+            }
+
+            if (uri.AbsolutePath.Contains('%', StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            string path = Uri.UnescapeDataString(uri.AbsolutePath);
+            if (path.Contains("//", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            foreach (string segment in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (segment == "..")
+                {
+                    return null;
+                }
+            }
+
+            path = path.TrimEnd('/');
+            if (path.EndsWith("/api/v1", StringComparison.OrdinalIgnoreCase))
+            {
+                path = path[..^"/api/v1".Length];
+            }
+
+            path = path.TrimEnd('/');
+            return $"{uri.Scheme}://{uri.Authority}{path}";
+        }
+
+        public static bool IsValidTrendingWindow(string? window)
+        {
+            return window?.Trim().ToLowerInvariant() is "day" or "week";
+        }
+
+        public static int ClampTrendingPages(int pages)
+        {
+            return Math.Clamp(pages, 1, 5);
+        }
+
+        public static string TrendingSourceHash(
+            string? url,
+            string? window,
+            int pages,
+            string? apiKey)
+        {
+            string normalizedUrl = NormalizeTrendingBaseUrl(url) ?? string.Empty;
+            string normalizedWindow = IsValidTrendingWindow(window)
+                ? window!.Trim().ToLowerInvariant()
+                : "day";
+            string payload =
+                normalizedUrl + "|" +
+                normalizedWindow + "|" +
+                ClampTrendingPages(pages).ToString(CultureInfo.InvariantCulture) + "|" +
+                (apiKey ?? string.Empty);
+
+            return Convert.ToHexString(
+                SHA256.HashData(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
+        }
+
         public WebConfig WebConfig { get; set; } = new WebConfig();
     }
 

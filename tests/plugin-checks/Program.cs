@@ -1,12 +1,25 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
+using System.Security.Claims;
+using System.Text;
 using System.Text.Json;
+using Jellyfin.Plugin.MediaBar;
 using Jellyfin.Plugin.MediaBar.Configuration;
 using Jellyfin.Plugin.MediaBar.Controllers;
 using Jellyfin.Plugin.MediaBar.Helpers;
+using Jellyfin.Plugin.MediaBar.Model;
+using Jellyfin.Plugin.MediaBar.Services;
+using MediaBrowser.Common.Api;
+using MediaBrowser.Model.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 if (args.Length == 2 && args[0] == "--metadata")
 {
@@ -256,6 +269,820 @@ Check("WebConfig exige autenticacao",
 Check("Avatar/List removido",
     typeof(MediaBarController).GetMethod("GetAvatarsList") is null);
 
+// --- Em alta (Seerr + TMDb) ---
+
+var acceptedUrls = new (string Input, string Expected)[]
+{
+    ("http://seerr:5055", "http://seerr:5055"),
+    ("https://example.com/seerr/", "https://example.com/seerr"),
+    ("http://example.com/api/v1/", "http://example.com"),
+    ("http://example.com/sub/api/v1", "http://example.com/sub"),
+};
+
+foreach ((string input, string expected) in acceptedUrls)
+{
+    Check($"url de trending aceita {input}",
+        PluginConfiguration.NormalizeTrendingBaseUrl(input) == expected,
+        PluginConfiguration.NormalizeTrendingBaseUrl(input) ?? "null");
+}
+
+var rejectedUrls = new[]
+{
+    "ftp://example.com",
+    "file:///tmp/seerr",
+    "javascript:alert(1)",
+    "http://user:pass@example.com",
+    "http://example.com/?a=1",
+    "http://example.com/#frag",
+    "http://example.com/../x",
+    "http://example.com/a/../b",
+    "http://example.com/%2e%2e/x",
+    "http://example.com/a%2Fb",
+    string.Empty,
+    "   ",
+    "seerr:5055",
+    "//example.com",
+    "http://",
+};
+
+foreach (string url in rejectedUrls)
+{
+    Check($"url de trending recusa {url}",
+        PluginConfiguration.NormalizeTrendingBaseUrl(url) is null,
+        PluginConfiguration.NormalizeTrendingBaseUrl(url) ?? "null");
+}
+
+Check("janela day", PluginConfiguration.IsValidTrendingWindow("day"));
+Check("janela week", PluginConfiguration.IsValidTrendingWindow("week"));
+Check("janela DAY", PluginConfiguration.IsValidTrendingWindow("DAY"));
+Check("janela Week", PluginConfiguration.IsValidTrendingWindow("Week"));
+Check("janela recusa today", !PluginConfiguration.IsValidTrendingWindow("today"));
+Check("janela recusa vazia", !PluginConfiguration.IsValidTrendingWindow(""));
+Check("janela recusa nula", !PluginConfiguration.IsValidTrendingWindow(null));
+
+Check("paginas 0 vira 1", PluginConfiguration.ClampTrendingPages(0) == 1);
+Check("paginas 1", PluginConfiguration.ClampTrendingPages(1) == 1);
+Check("paginas 3", PluginConfiguration.ClampTrendingPages(3) == 3);
+Check("paginas 5", PluginConfiguration.ClampTrendingPages(5) == 5);
+Check("paginas 6 vira 5", PluginConfiguration.ClampTrendingPages(6) == 5);
+Check("paginas negativas viram 1", PluginConfiguration.ClampTrendingPages(-2) == 1);
+
+string sourceHash = PluginConfiguration.TrendingSourceHash(
+    "http://seerr:5055/",
+    "DAY",
+    3,
+    "chave-de-teste");
+
+Check("hash da fonte tem sha-256", sourceHash.Length == 64, sourceHash);
+Check("hash da fonte normaliza url e janela",
+    sourceHash == PluginConfiguration.TrendingSourceHash(
+        "http://seerr:5055/api/v1",
+        "day",
+        3,
+        "chave-de-teste"));
+Check("hash muda com a chave",
+    sourceHash != PluginConfiguration.TrendingSourceHash(
+        "http://seerr:5055",
+        "day",
+        3,
+        "outra-chave"));
+Check("hash muda com a janela",
+    sourceHash != PluginConfiguration.TrendingSourceHash(
+        "http://seerr:5055",
+        "week",
+        3,
+        "chave-de-teste"));
+Check("hash muda com as paginas",
+    sourceHash != PluginConfiguration.TrendingSourceHash(
+        "http://seerr:5055",
+        "day",
+        4,
+        "chave-de-teste"));
+Check("hash normaliza paginas fora da faixa",
+    PluginConfiguration.TrendingSourceHash(
+        "http://seerr:5055",
+        "day",
+        9,
+        "chave-de-teste") ==
+    PluginConfiguration.TrendingSourceHash(
+        "http://seerr:5055",
+        "day",
+        5,
+        "chave-de-teste"));
+
+Check("url do trending",
+    TrendingUrlBuilder.Build("http://seerr:5055", 2, "week") ==
+    "http://seerr:5055/api/v1/discover/trending?page=2&mediaType=all&timeWindow=week");
+Check("url do trending com subpasta",
+    TrendingUrlBuilder.Build("http://example.com/seerr", 1, "day") ==
+    "http://example.com/seerr/api/v1/discover/trending?page=1&mediaType=all&timeWindow=day");
+Check("url do trending sem a chave",
+    !TrendingUrlBuilder.Build("http://seerr:5055", 1, "day")
+        .Contains("chave", StringComparison.OrdinalIgnoreCase));
+
+const string SeerrJson = """
+{
+  "page": 1,
+  "totalPages": 3,
+  "results": [
+    { "id": 11, "mediaType": "movie" },
+    { "id": 22, "mediaType": "tv" },
+    { "id": 33, "mediaType": "person" },
+    { "id": 44, "mediaType": "collection" },
+    { "id": 11, "mediaType": "movie" },
+    { "id": 0, "mediaType": "movie" },
+    { "id": "55", "mediaType": "movie" },
+    { "id": 66, "mediaType": "Movie" }
+  ]
+}
+""";
+
+SeerrTrendingParseResult parsed = SeerrTrendingParser.Parse(SeerrJson);
+Check("parser sem erro", parsed.Error is null, parsed.Error ?? "null");
+Check("parser so movie e tv", parsed.Candidates.Count == 3,
+    parsed.Candidates.Count.ToString());
+Check("parser mantem a ordem",
+    parsed.Candidates[0].TmdbId == 11 &&
+    parsed.Candidates[1].TmdbId == 22 &&
+    parsed.Candidates[2].TmdbId == 66);
+Check("parser normaliza o tipo",
+    parsed.Candidates.All(candidate => candidate.MediaType is "movie" or "tv"));
+Check("parser remove duplicata de movie 11",
+    parsed.Candidates.Count(candidate => candidate.TmdbId == 11) == 1);
+
+Check("parser recusa json invalido", SeerrTrendingParser.Parse("{").Error is not null);
+Check("parser recusa html", SeerrTrendingParser.Parse("<html>login</html>").Error is not null);
+Check("parser recusa corpo vazio", SeerrTrendingParser.Parse("").Error is not null);
+Check("parser recusa results ausente", SeerrTrendingParser.Parse("{}").Error is not null);
+Check("parser recusa results nulo",
+    SeerrTrendingParser.Parse("""{"results":null}""").Error is not null);
+Check("parser aceita lista vazia",
+    SeerrTrendingParser.Parse("""{"results":[]}""") is { Error: null, Candidates.Count: 0 });
+
+string manyResultsJson = "{\"results\":[" +
+    string.Join(",", Enumerable.Range(1, 250)
+        .Select(i => $"{{\"id\":{i},\"mediaType\":\"movie\"}}")) +
+    "]}";
+Check("parser corta em 200 candidatos",
+    SeerrTrendingParser.Parse(manyResultsJson).Candidates.Count == 200,
+    SeerrTrendingParser.Parse(manyResultsJson).Candidates.Count.ToString());
+Check("parser recusa corpo gigante",
+    SeerrTrendingParser.Parse(new string('x', 2 * 1024 * 1024 + 1)).Error ==
+        "response too large");
+
+var seerrHandler = new SequenceHttpMessageHandler(
+    new HttpResponseMessage(HttpStatusCode.OK)
+    {
+        Content = new StringContent(
+            """{"page":1,"totalPages":2,"results":[{"id":1,"mediaType":"movie"},{"id":2,"mediaType":"person"}]}""",
+            Encoding.UTF8,
+            "application/json"),
+    },
+    new HttpResponseMessage(HttpStatusCode.OK)
+    {
+        Content = new StringContent(
+            """{"page":2,"totalPages":2,"results":[{"id":3,"mediaType":"tv"}]}""",
+            Encoding.UTF8,
+            "application/json"),
+    });
+
+var seerrClient = new SeerrClient(
+    new FakeHttpClientFactory(seerrHandler),
+    NullLogger<SeerrClient>.Instance);
+
+SeerrTrendingFetchResult fetched = await seerrClient.FetchTrendingAsync(
+    "http://seerr:5055",
+    "chave-secreta",
+    "day",
+    2,
+    CancellationToken.None);
+
+Check("cliente sem erro", fetched.Error is null, fetched.Error ?? "null");
+Check("cliente junta as paginas",
+    fetched.Candidates.Count == 2 &&
+    fetched.Candidates[0].TmdbId == 1 &&
+    fetched.Candidates[1].TmdbId == 3);
+Check("cliente pede duas paginas", seerrHandler.Requests.Count == 2,
+    seerrHandler.Requests.Count.ToString());
+Check("cliente manda a chave no cabecalho",
+    seerrHandler.Requests.All(request => request.ApiKey == "chave-secreta"));
+Check("cliente nao poe a chave na url",
+    seerrHandler.Requests.All(request =>
+        !request.Uri.Contains("chave-secreta", StringComparison.Ordinal)));
+Check("cliente pede timeWindow",
+    seerrHandler.Requests.All(request =>
+        request.Uri.Contains("timeWindow=day", StringComparison.Ordinal)));
+
+var missingKeyHandler = new SequenceHttpMessageHandler();
+var missingKeyClient = new SeerrClient(
+    new FakeHttpClientFactory(missingKeyHandler),
+    NullLogger<SeerrClient>.Instance);
+SeerrTrendingFetchResult missingKey = await missingKeyClient.FetchTrendingAsync(
+    "http://seerr:5055", "  ", "day", 1, CancellationToken.None);
+Check("cliente recusa chave vazia",
+    missingKey.Error == "missing API key" && missingKeyHandler.Requests.Count == 0,
+    missingKey.Error ?? "null");
+
+var controlKeyHandler = new SequenceHttpMessageHandler();
+var controlKeyClient = new SeerrClient(
+    new FakeHttpClientFactory(controlKeyHandler),
+    NullLogger<SeerrClient>.Instance);
+SeerrTrendingFetchResult controlKey = await controlKeyClient.FetchTrendingAsync(
+    "http://seerr:5055", "chave\r\nX-Teste: 1", "day", 1, CancellationToken.None);
+Check("cliente recusa chave com controle",
+    controlKey.Error == "invalid API key" && controlKeyHandler.Requests.Count == 0,
+    controlKey.Error ?? "null");
+Check("cliente pede a pagina 2",
+    seerrHandler.Requests[1].Uri.Contains("page=2", StringComparison.Ordinal));
+
+var unauthorizedHandler = new SequenceHttpMessageHandler(
+    new HttpResponseMessage(HttpStatusCode.Unauthorized));
+var unauthorizedClient = new SeerrClient(
+    new FakeHttpClientFactory(unauthorizedHandler),
+    NullLogger<SeerrClient>.Instance);
+SeerrTrendingFetchResult unauthorized = await unauthorizedClient.FetchTrendingAsync(
+    "http://seerr:5055", "chave", "day", 1, CancellationToken.None);
+Check("cliente devolve HTTP 401", unauthorized.Error == "HTTP 401", unauthorized.Error ?? "null");
+Check("cliente 401 sem itens", unauthorized.Candidates.Count == 0);
+
+var serverErrorHandler = new SequenceHttpMessageHandler(
+    new HttpResponseMessage(HttpStatusCode.InternalServerError));
+var serverErrorClient = new SeerrClient(
+    new FakeHttpClientFactory(serverErrorHandler),
+    NullLogger<SeerrClient>.Instance);
+SeerrTrendingFetchResult serverError = await serverErrorClient.FetchTrendingAsync(
+    "http://seerr:5055", "chave", "day", 1, CancellationToken.None);
+Check("cliente devolve HTTP 500", serverError.Error == "HTTP 500", serverError.Error ?? "null");
+
+var htmlHandler = new SequenceHttpMessageHandler(
+    new HttpResponseMessage(HttpStatusCode.OK)
+    {
+        Content = new StringContent("<html>login</html>", Encoding.UTF8, "text/html"),
+    });
+var htmlClient = new SeerrClient(
+    new FakeHttpClientFactory(htmlHandler),
+    NullLogger<SeerrClient>.Instance);
+SeerrTrendingFetchResult htmlResult = await htmlClient.FetchTrendingAsync(
+    "http://seerr:5055", "chave", "day", 1, CancellationToken.None);
+Check("cliente recusa html", htmlResult.Error == "not JSON", htmlResult.Error ?? "null");
+
+var hugeHandler = new SequenceHttpMessageHandler(
+    new HttpResponseMessage(HttpStatusCode.OK)
+    {
+        Content = new OversizedHttpContent(2 * 1024 * 1024 + 1),
+    });
+var hugeClient = new SeerrClient(
+    new FakeHttpClientFactory(hugeHandler),
+    NullLogger<SeerrClient>.Instance);
+SeerrTrendingFetchResult huge = await hugeClient.FetchTrendingAsync(
+    "http://seerr:5055", "chave", "day", 1, CancellationToken.None);
+Check("cliente recusa resposta gigante",
+    huge.Error == "response too large",
+    huge.Error ?? "null");
+
+var streamingContent = new StreamingOversizedHttpContent(4 * 1024 * 1024);
+var chunkedHandler = new SequenceHttpMessageHandler(
+    new HttpResponseMessage(HttpStatusCode.OK)
+    {
+        Content = streamingContent,
+    });
+var chunkedClient = new SeerrClient(
+    new FakeHttpClientFactory(chunkedHandler),
+    NullLogger<SeerrClient>.Instance);
+SeerrTrendingFetchResult chunked = await chunkedClient.FetchTrendingAsync(
+    "http://seerr:5055", "chave", "day", 1, CancellationToken.None);
+Check("cliente corta resposta sem content-length",
+    chunked.Error == "response too large",
+    chunked.Error ?? "null");
+Check("cliente para de ler no teto",
+    streamingContent.Remaining >= 1024 * 1024,
+    streamingContent.Remaining.ToString(CultureInfo.InvariantCulture));
+
+var partialHandler = new SequenceHttpMessageHandler(
+    new HttpResponseMessage(HttpStatusCode.OK)
+    {
+        Content = new StringContent(
+            """{"page":1,"totalPages":2,"results":[{"id":7,"mediaType":"movie"}]}""",
+            Encoding.UTF8,
+            "application/json"),
+    },
+    new HttpResponseMessage(HttpStatusCode.InternalServerError));
+var partialClient = new SeerrClient(
+    new FakeHttpClientFactory(partialHandler),
+    NullLogger<SeerrClient>.Instance);
+SeerrTrendingFetchResult partial = await partialClient.FetchTrendingAsync(
+    "http://seerr:5055", "chave", "day", 2, CancellationToken.None);
+Check("cliente usa a pagina 1 quando a 2 falha",
+    partial.Error is null && partial.Candidates.Count == 1,
+    partial.Error ?? "null");
+
+var singlePageHandler = new SequenceHttpMessageHandler(
+    new HttpResponseMessage(HttpStatusCode.OK)
+    {
+        Content = new StringContent(
+            """{"page":1,"totalPages":1,"results":[{"id":8,"mediaType":"tv"}]}""",
+            Encoding.UTF8,
+            "application/json"),
+    });
+var singlePageClient = new SeerrClient(
+    new FakeHttpClientFactory(singlePageHandler),
+    NullLogger<SeerrClient>.Instance);
+await singlePageClient.FetchTrendingAsync(
+    "http://seerr:5055", "chave", "day", 3, CancellationToken.None);
+Check("cliente para no totalPages", singlePageHandler.Requests.Count == 1,
+    singlePageHandler.Requests.Count.ToString());
+
+using var cancelSource = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+var cancelClient = new SeerrClient(
+    new FakeHttpClientFactory(new HangingHttpMessageHandler()),
+    NullLogger<SeerrClient>.Instance);
+SeerrTrendingFetchResult canceled = await cancelClient.FetchTrendingAsync(
+    "http://seerr:5055", "chave", "day", 1, cancelSource.Token);
+Check("cliente trata cancelamento", canceled.Error == "canceled", canceled.Error ?? "null");
+
+var matcherLookup = new FakeLookup();
+matcherLookup.FoundByTmdb["movie:1"] = "guid-a";
+matcherLookup.FoundByTmdb["tv:2"] = "guid-b";
+matcherLookup.FoundByTmdb["movie:3"] = "guid-a";
+matcherLookup.FoundByTmdb["movie:4"] = "guid-c";
+
+var matcherCandidates = new[]
+{
+    new TrendingCandidate { MediaType = "movie", TmdbId = 1 },
+    new TrendingCandidate { MediaType = "tv", TmdbId = 2 },
+    new TrendingCandidate { MediaType = "movie", TmdbId = 3 },
+    new TrendingCandidate { MediaType = "movie", TmdbId = 4 },
+    new TrendingCandidate { MediaType = "movie", TmdbId = 5 },
+};
+
+IReadOnlyList<TrendingItem> matched = TrendingMatcher.Match(
+    matcherCandidates,
+    matcherLookup,
+    2);
+Check("matcher mantem a ordem e corta no limite",
+    matched.Select(item => item.ItemId).SequenceEqual(new[] { "guid-a", "guid-b" }),
+    string.Join(",", matched.Select(item => item.ItemId)));
+
+IReadOnlyList<TrendingItem> matchedAll = TrendingMatcher.Match(
+    matcherCandidates,
+    matcherLookup,
+    0);
+Check("matcher pula ausente e deduplica guid",
+    matchedAll.Select(item => item.ItemId).SequenceEqual(new[] { "guid-a", "guid-b", "guid-c" }),
+    string.Join(",", matchedAll.Select(item => item.ItemId)));
+
+var cacheNow = DateTimeOffset.UtcNow;
+Check("cache fresco com 1h",
+    TrendingCachePolicy.IsFresh(cacheNow.AddHours(-1), cacheNow));
+Check("cache nao fresco com 3h",
+    !TrendingCachePolicy.IsFresh(cacheNow.AddHours(-3), cacheNow));
+Check("cache usavel com 6h",
+    TrendingCachePolicy.IsUsable(cacheNow.AddHours(-6), cacheNow, "hash", "hash"));
+Check("cache expirado com 25h",
+    !TrendingCachePolicy.IsUsable(cacheNow.AddHours(-25), cacheNow, "hash", "hash"));
+Check("cache de outra fonte nao serve",
+    !TrendingCachePolicy.IsUsable(cacheNow.AddHours(-1), cacheNow, "hash-antigo", "hash"));
+Check("cache sem hash nao serve",
+    !TrendingCachePolicy.IsUsable(cacheNow.AddHours(-1), cacheNow, "", "hash"));
+
+string responseJson = JsonSerializer.Serialize(new TrendingResponse
+{
+    Enabled = true,
+    UpdatedAt = cacheNow,
+    Items = new[] { "guid-a" },
+});
+Check("resposta do trending sem url ou chave",
+    !responseJson.Contains("Url", StringComparison.Ordinal) &&
+    !responseJson.Contains("ApiKey", StringComparison.OrdinalIgnoreCase) &&
+    !responseJson.Contains("chave-de-teste", StringComparison.Ordinal));
+
+string cacheJson = JsonSerializer.Serialize(new TrendingCache
+{
+    SourceHash = sourceHash,
+    UpdatedAt = cacheNow,
+    Items = new List<TrendingItem>
+    {
+        new() { MediaType = "movie", TmdbId = 1, ItemId = "guid-a" },
+    },
+});
+Check("cache sem url, chave ou corpo",
+    !cacheJson.Contains("http://", StringComparison.Ordinal) &&
+    !cacheJson.Contains("chave-de-teste", StringComparison.Ordinal));
+
+var homeConfig = new PluginConfiguration
+{
+    TrendingEnabled = true,
+    TrendingUrl = "http://seerr:5055",
+    TrendingApiKey = "chave-de-teste",
+};
+string homeWithTrending = TransformationPatches.BuildIndexHtml(
+    Contents,
+    Template,
+    homeConfig,
+    "../MediaBar",
+    "3.1.0.0");
+Check("chave do seerr nao vai para a home",
+    !homeWithTrending.Contains("chave-de-teste", StringComparison.Ordinal) &&
+    !homeWithTrending.Contains("TrendingApiKey", StringComparison.Ordinal));
+
+MethodInfo? getTrendingMethod = typeof(MediaBarController).GetMethod("GetTrending");
+Check("Trending exige autenticacao",
+    getTrendingMethod?.GetCustomAttributes(true).Any(
+        attribute => attribute is AuthorizeAttribute) == true);
+Check("rota do Trending",
+    getTrendingMethod?.GetCustomAttributes(true).OfType<HttpGetAttribute>()
+        .Any(attribute => attribute.Template == "Trending") == true);
+
+MethodInfo? refreshTrendingMethod = typeof(MediaBarController).GetMethod("RefreshTrending");
+AuthorizeAttribute? refreshAuthorize = refreshTrendingMethod?
+    .GetCustomAttributes(true)
+    .OfType<AuthorizeAttribute>()
+    .FirstOrDefault();
+Check("Refresh exige administrador",
+    refreshAuthorize?.Policy == Policies.RequiresElevation,
+    refreshAuthorize?.Policy ?? "sem policy");
+Check("rota do Refresh",
+    refreshTrendingMethod?.GetCustomAttributes(true).OfType<HttpPostAttribute>()
+        .Any(attribute => attribute.Template == "Trending/Refresh") == true);
+
+var fakeControllerService = new FakeTrendingControllerService();
+var trendingController = new MediaBarController(fakeControllerService);
+Guid trendingUserId = Guid.NewGuid();
+var trendingContext = new DefaultHttpContext();
+trendingContext.User = new ClaimsPrincipal(new ClaimsIdentity(
+    new[] { new Claim("Jellyfin-UserId", trendingUserId.ToString()) },
+    "test"));
+trendingController.ControllerContext = new ControllerContext
+{
+    HttpContext = trendingContext,
+};
+ActionResult<TrendingResponse> trendingActionResult = trendingController.GetTrending();
+Check("Trending usa o usuario do token",
+    fakeControllerService.LastUserId == trendingUserId,
+    fakeControllerService.LastUserId?.ToString() ?? "sem usuario");
+Check("Trending devolve ok", trendingActionResult.Result is OkObjectResult);
+
+var anonymousTrendingController = new MediaBarController(fakeControllerService)
+{
+    ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
+};
+Check("Trending sem usuario devolve 401",
+    anonymousTrendingController.GetTrending().Result is UnauthorizedResult);
+
+int redirectPort = GetFreePort();
+using var redirectListener = new HttpListener();
+redirectListener.Prefixes.Add($"http://127.0.0.1:{redirectPort}/");
+redirectListener.Start();
+bool redirectTargetHit = false;
+Task redirectListenerTask = Task.Run(async () =>
+{
+    while (redirectListener.IsListening)
+    {
+        HttpListenerContext listenerContext;
+        try
+        {
+            listenerContext = await redirectListener.GetContextAsync();
+        }
+        catch (HttpListenerException)
+        {
+            break;
+        }
+        catch (ObjectDisposedException)
+        {
+            break;
+        }
+
+        if (listenerContext.Request.Url?.AbsolutePath == "/target")
+        {
+            redirectTargetHit = true;
+            listenerContext.Response.StatusCode = 200;
+        }
+        else
+        {
+            listenerContext.Response.StatusCode = 302;
+            listenerContext.Response.RedirectLocation = "/target";
+        }
+
+        listenerContext.Response.Close();
+    }
+});
+
+var redirectServices = new ServiceCollection();
+PluginServiceRegistrator.ConfigureSeerrClient(redirectServices);
+using var redirectProvider = redirectServices.BuildServiceProvider();
+var redirectFactory = redirectProvider.GetRequiredService<IHttpClientFactory>();
+using var redirectClient = redirectFactory.CreateClient("MediaBarSeerr");
+using var redirectTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+HttpResponseMessage redirectResponse;
+try
+{
+    redirectResponse = await redirectClient.GetAsync(
+        $"http://127.0.0.1:{redirectPort}/start",
+        redirectTimeout.Token);
+}
+catch (OperationCanceledException)
+{
+    redirectResponse = new HttpResponseMessage(HttpStatusCode.RequestTimeout);
+}
+
+redirectListener.Stop();
+await Task.WhenAny(redirectListenerTask, Task.Delay(1000));
+Check("cliente do seerr nao segue redirecionamento",
+    redirectResponse.StatusCode == HttpStatusCode.Found,
+    ((int)redirectResponse.StatusCode).ToString());
+Check("redirecionamento nao chegou ao destino", !redirectTargetHit);
+
+IReadOnlyList<TaskTriggerInfo> triggers =
+    new TrendingRefreshTask(null!).GetDefaultTriggers().ToList();
+Check("tarefa tem dois gatilhos", triggers.Count == 2, triggers.Count.ToString());
+Check("tarefa roda na inicializacao",
+    triggers.Any(trigger => trigger.Type == TaskTriggerInfoType.StartupTrigger));
+TaskTriggerInfo? intervalTrigger = triggers
+    .FirstOrDefault(trigger => trigger.Type == TaskTriggerInfoType.IntervalTrigger);
+Check("tarefa roda a cada 3 horas",
+    intervalTrigger?.IntervalTicks == TimeSpan.FromHours(3).Ticks,
+    intervalTrigger?.IntervalTicks?.ToString() ?? "sem intervalo");
+
+var taskService = new FakeTrendingControllerService();
+await new TrendingRefreshTask(taskService).ExecuteAsync(null!, CancellationToken.None);
+Check("tarefa nao forca a atualizacao", taskService.LastForce == false,
+    taskService.LastForce?.ToString() ?? "sem chamada");
+
+var serviceConfig = new PluginConfiguration
+{
+    TrendingEnabled = true,
+    TrendingUrl = "http://seerr:5055",
+    TrendingApiKey = "chave-de-teste",
+    TrendingWindow = "day",
+    TrendingPages = 3,
+};
+var serviceProvider = new FixedConfigurationProvider(serviceConfig);
+Guid testUserId = Guid.NewGuid();
+string serviceHash = PluginConfiguration.TrendingSourceHash(
+    serviceConfig.TrendingUrl,
+    serviceConfig.TrendingWindow,
+    serviceConfig.TrendingPages,
+    serviceConfig.TrendingApiKey);
+
+var serviceCache = new TrendingCache
+{
+    SourceHash = serviceHash,
+    UpdatedAt = DateTimeOffset.UtcNow.AddHours(-1),
+    Items = new List<TrendingItem>
+    {
+        new() { MediaType = "movie", TmdbId = 1, ItemId = "guid-a" },
+        new() { MediaType = "tv", TmdbId = 2, ItemId = "guid-b" },
+    },
+};
+var serviceStore = new MemoryTrendingCacheStore(serviceCache);
+var serviceLookup = new FakeLookup();
+serviceLookup.ValidItemIds.Add("guid-a");
+serviceLookup.ValidItemIds.Add("guid-b");
+var serviceSeerr = new FakeSeerrClient();
+var service = new TrendingService(
+    serviceProvider,
+    serviceSeerr,
+    serviceLookup,
+    serviceStore,
+    NullLogger<TrendingService>.Instance);
+
+TrendingResponse current = service.GetCurrent(testUserId);
+Check("leitura devolve a ordem do cache",
+    current.Enabled &&
+    current.Items.SequenceEqual(new[] { "guid-a", "guid-b" }),
+    string.Join(",", current.Items));
+Check("leitura nao chama o seerr", serviceSeerr.Calls == 0);
+
+Guid restrictedUserId = Guid.NewGuid();
+serviceLookup.HiddenItemIds[restrictedUserId] = new HashSet<string> { "guid-b" };
+current = service.GetCurrent(restrictedUserId);
+Check("leitura esconde o item que o usuario nao pode ver",
+    current.Enabled && current.Items.SequenceEqual(new[] { "guid-a" }),
+    string.Join(",", current.Items));
+Check("cache global mantem o item oculto",
+    serviceStore.Cache?.Items.Count == 2,
+    serviceStore.Cache?.Items.Count.ToString() ?? "sem cache");
+Check("lookup recebeu o usuario",
+    serviceLookup.ResolveCalls.Contains(restrictedUserId));
+current = service.GetCurrent(testUserId);
+Check("outro usuario ve os dois itens",
+    current.Items.SequenceEqual(new[] { "guid-a", "guid-b" }),
+    string.Join(",", current.Items));
+
+serviceLookup.HiddenItemIds[restrictedUserId].Add("guid-a");
+Check("usuario sem itens visiveis recebe lista vazia",
+    service.GetCurrent(restrictedUserId) is { Enabled: true, Items.Count: 0 });
+serviceLookup.HiddenItemIds.Remove(restrictedUserId);
+
+serviceCache.UpdatedAt = DateTimeOffset.UtcNow.AddHours(-25);
+Check("cache expirado nao aparece",
+    service.GetCurrent(testUserId) is { Enabled: true, Items.Count: 0 });
+
+serviceCache.UpdatedAt = DateTimeOffset.UtcNow.AddHours(-1);
+serviceCache.SourceHash = "outra-fonte";
+Check("cache de outra fonte nao aparece",
+    service.GetCurrent(testUserId) is { Enabled: true, Items.Count: 0 });
+serviceCache.SourceHash = serviceHash;
+
+serviceConfig.TrendingEnabled = false;
+Check("em alta desligado devolve enabled false",
+    service.GetCurrent(testUserId) is { Enabled: false });
+serviceConfig.TrendingEnabled = true;
+
+serviceLookup.ValidItemIds.Clear();
+serviceLookup.ValidItemIds.Add("guid-b");
+serviceLookup.RenamedItemIds["guid-a"] = "guid-novo";
+current = service.GetCurrent(testUserId);
+Check("guid removido e rebuscado",
+    current.Items.SequenceEqual(new[] { "guid-novo", "guid-b" }),
+    string.Join(",", current.Items));
+
+serviceLookup.RenamedItemIds.Clear();
+serviceLookup.ValidItemIds.Clear();
+serviceLookup.ValidItemIds.Add("guid-a");
+serviceCache = new TrendingCache
+{
+    SourceHash = serviceHash,
+    UpdatedAt = DateTimeOffset.UtcNow.AddHours(-1),
+    Items = new List<TrendingItem>
+    {
+        new() { MediaType = "movie", TmdbId = 1, ItemId = "guid-a" },
+        new() { MediaType = "tv", TmdbId = 2, ItemId = "guid-b" },
+    },
+};
+serviceStore.Cache = serviceCache;
+service = new TrendingService(
+    serviceProvider,
+    serviceSeerr,
+    serviceLookup,
+    serviceStore,
+    NullLogger<TrendingService>.Instance);
+current = service.GetCurrent(testUserId);
+Check("item removido e descartado",
+    current.Items.SequenceEqual(new[] { "guid-a" }),
+    string.Join(",", current.Items));
+
+serviceLookup.ValidItemIds.Clear();
+serviceLookup.ValidItemIds.Add("guid-a");
+serviceLookup.ValidItemIds.Add("guid-b");
+serviceLookup.RenamedItemIds.Clear();
+serviceStore.Cache = new TrendingCache
+{
+    SourceHash = serviceHash,
+    UpdatedAt = DateTimeOffset.UtcNow.AddHours(-1),
+    Items = new List<TrendingItem>
+    {
+        new() { MediaType = "movie", TmdbId = 1, ItemId = "guid-a" },
+        new() { MediaType = "tv", TmdbId = 2, ItemId = "guid-b" },
+    },
+};
+service = new TrendingService(
+    serviceProvider,
+    serviceSeerr,
+    serviceLookup,
+    serviceStore,
+    NullLogger<TrendingService>.Instance);
+serviceLookup.HiddenItemIds[restrictedUserId] = new HashSet<string> { "guid-b" };
+serviceLookup.ValidItemIds.Remove("guid-a");
+
+current = service.GetCurrent(restrictedUserId);
+Check("usuario restrito perde o removido e mantem o oculto fora da resposta",
+    current.Enabled && current.Items.Count == 0,
+    string.Join(",", current.Items));
+Check("cache mantem o item oculto quando outro sai",
+    serviceStore.Cache?.Items.Select(item => item.ItemId)
+        .SequenceEqual(new[] { "guid-b" }) == true,
+    string.Join(",", serviceStore.Cache?.Items.Select(item => item.ItemId) ?? Array.Empty<string>()));
+current = service.GetCurrent(testUserId);
+Check("outro usuario continua vendo o item oculto",
+    current.Items.SequenceEqual(new[] { "guid-b" }),
+    string.Join(",", current.Items));
+serviceLookup.HiddenItemIds.Remove(restrictedUserId);
+
+var bigItems = Enumerable.Range(1, 150)
+    .Select(i => new TrendingItem
+    {
+        MediaType = "movie",
+        TmdbId = i,
+        ItemId = $"guid-{i:D3}",
+    })
+    .ToList();
+
+foreach (TrendingItem bigItem in bigItems)
+{
+    serviceLookup.ValidItemIds.Add(bigItem.ItemId);
+}
+
+serviceStore.Cache = new TrendingCache
+{
+    SourceHash = serviceHash,
+    UpdatedAt = DateTimeOffset.UtcNow.AddHours(-1),
+    Items = bigItems,
+};
+service = new TrendingService(
+    serviceProvider,
+    serviceSeerr,
+    serviceLookup,
+    serviceStore,
+    NullLogger<TrendingService>.Instance);
+current = service.GetCurrent(testUserId);
+Check("leitura corta a resposta em 100",
+    current.Items.Count == 100,
+    current.Items.Count.ToString());
+
+serviceConfig.TrendingUrl = string.Empty;
+TrendingRefreshResult notConfigured = await service.RefreshAsync(
+    true,
+    CancellationToken.None);
+Check("refresh sem url nao esta configurado",
+    !notConfigured.Configured && !notConfigured.Reachable);
+Check("refresh sem url nao chama o seerr", serviceSeerr.Calls == 0);
+
+serviceConfig.TrendingUrl = "http://seerr:5055";
+serviceConfig.TrendingApiKey = "chave-de-teste";
+serviceSeerr.Result = new SeerrTrendingFetchResult
+{
+    Candidates = new[]
+    {
+        new TrendingCandidate { MediaType = "movie", TmdbId = 10 },
+        new TrendingCandidate { MediaType = "tv", TmdbId = 20 },
+    },
+};
+serviceLookup.FoundByTmdb["movie:10"] = "guid-10";
+serviceLookup.FoundByTmdb["tv:20"] = "guid-20";
+
+TrendingRefreshResult refreshed = await service.RefreshAsync(
+    true,
+    CancellationToken.None);
+Check("refresh configurado e alcancavel",
+    refreshed.Configured && refreshed.Reachable, refreshed.Error ?? "null");
+Check("refresh devolve contadores",
+    refreshed.Candidates == 2 && refreshed.Matched == 2,
+    $"{refreshed.Candidates}/{refreshed.Matched}");
+Check("refresh grava o cache",
+    serviceStore.Cache?.Items.Select(item => item.ItemId)
+        .SequenceEqual(new[] { "guid-10", "guid-20" }) == true,
+    string.Join(",", serviceStore.Cache?.Items.Select(item => item.ItemId) ?? Array.Empty<string>()));
+Check("refresh atualiza a data",
+    serviceStore.Cache?.UpdatedAt > DateTimeOffset.UtcNow.AddMinutes(-1));
+
+var manyCandidates = Enumerable.Range(1, 150)
+    .Select(i => new TrendingCandidate { MediaType = "movie", TmdbId = 1000 + i })
+    .ToList();
+
+foreach (TrendingCandidate candidate in manyCandidates)
+{
+    serviceLookup.FoundByTmdb[$"movie:{candidate.TmdbId}"] = $"guid-r{candidate.TmdbId}";
+}
+
+serviceSeerr.Result = new SeerrTrendingFetchResult { Candidates = manyCandidates };
+TrendingRefreshResult limited = await service.RefreshAsync(true, CancellationToken.None);
+Check("refresh corta o cache em 100",
+    limited.Candidates == 150 &&
+    limited.Matched == 100 &&
+    serviceStore.Cache?.Items.Count == 100,
+    $"{limited.Candidates}/{limited.Matched}/{serviceStore.Cache?.Items.Count}");
+
+int callsAfterRefresh = serviceSeerr.Calls;
+TrendingRefreshResult skipped = await service.RefreshAsync(
+    false,
+    CancellationToken.None);
+Check("tarefa pula cache fresco",
+    skipped.Reachable && serviceSeerr.Calls == callsAfterRefresh,
+    serviceSeerr.Calls.ToString());
+
+serviceStore.Cache!.SourceHash = "outra-fonte";
+await service.RefreshAsync(false, CancellationToken.None);
+Check("fonte diferente forca a atualizacao",
+    serviceSeerr.Calls == callsAfterRefresh + 1,
+    serviceSeerr.Calls.ToString());
+
+serviceConfig.TrendingEnabled = false;
+int callsBeforeDisabled = serviceSeerr.Calls;
+TrendingRefreshResult disabled = await service.RefreshAsync(false, CancellationToken.None);
+Check("tarefa desligada nao chama o seerr",
+    !disabled.Configured && serviceSeerr.Calls == callsBeforeDisabled,
+    serviceSeerr.Calls.ToString());
+Check("tarefa desligada devolve disabled", disabled.Error == "disabled", disabled.Error ?? "null");
+serviceConfig.TrendingEnabled = true;
+
+serviceStore.Cache = new TrendingCache
+{
+    SourceHash = serviceHash,
+    UpdatedAt = DateTimeOffset.UtcNow.AddHours(-1),
+    Items = new List<TrendingItem>
+    {
+        new() { MediaType = "movie", TmdbId = 10, ItemId = "guid-10" },
+    },
+};
+serviceSeerr.Result = new SeerrTrendingFetchResult { Error = "HTTP 401" };
+TrendingRefreshResult failed = await service.RefreshAsync(
+    true,
+    CancellationToken.None);
+Check("falha do seerr nao derruba o cache",
+    !failed.Reachable && failed.Error == "HTTP 401" && serviceStore.Cache.Items.Count == 1,
+    failed.Error ?? "null");
+
 Console.WriteLine(failures == 0 ? "TODOS OS TESTES PASSARAM" : $"{failures} FALHARAM");
 return failures == 0 ? 0 : 1;
 
@@ -279,6 +1106,15 @@ static ActionResult CallGetFile(string? ifNoneMatch, out string etag)
 static bool IsNotModified(ActionResult result) =>
     result is StatusCodeResult status && status.StatusCode == StatusCodes.Status304NotModified;
 
+static int GetFreePort()
+{
+    var listener = new TcpListener(IPAddress.Loopback, 0);
+    listener.Start();
+    int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+    listener.Stop();
+    return port;
+}
+
 static int Count(string text, string needle)
 {
     int count = 0;
@@ -290,4 +1126,299 @@ static int Count(string text, string needle)
     }
 
     return count;
+}
+
+sealed class FakeHttpClientFactory : IHttpClientFactory
+{
+    private readonly HttpMessageHandler _handler;
+
+    public FakeHttpClientFactory(HttpMessageHandler handler)
+    {
+        _handler = handler;
+    }
+
+    public HttpClient CreateClient(string name) => new HttpClient(_handler, disposeHandler: false);
+}
+
+sealed class SequenceHttpMessageHandler : HttpMessageHandler
+{
+    private readonly Queue<HttpResponseMessage> _responses;
+
+    public SequenceHttpMessageHandler(params HttpResponseMessage[] responses)
+    {
+        _responses = new Queue<HttpResponseMessage>(responses);
+    }
+
+    public List<(string Uri, string? ApiKey)> Requests { get; } = new();
+
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        string? apiKey = request.Headers.TryGetValues("X-Api-Key", out IEnumerable<string>? values)
+            ? values.FirstOrDefault()
+            : null;
+        Requests.Add((request.RequestUri?.ToString() ?? string.Empty, apiKey));
+
+        if (_responses.Count == 0)
+        {
+            throw new InvalidOperationException("sem resposta preparada");
+        }
+
+        return Task.FromResult(_responses.Dequeue());
+    }
+}
+
+sealed class HangingHttpMessageHandler : HttpMessageHandler
+{
+    protected override async Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request,
+        CancellationToken cancellationToken)
+    {
+        await Task.Delay(Timeout.Infinite, cancellationToken);
+        return new HttpResponseMessage(HttpStatusCode.OK);
+    }
+}
+
+sealed class OversizedHttpContent : HttpContent
+{
+    public OversizedHttpContent(long length)
+    {
+        Headers.ContentLength = length;
+    }
+
+    protected override Task SerializeToStreamAsync(
+        Stream stream,
+        TransportContext? context)
+    {
+        throw new InvalidOperationException("o cliente leu um corpo grande demais");
+    }
+
+    protected override bool TryComputeLength(out long length)
+    {
+        length = Headers.ContentLength ?? 0;
+        return true;
+    }
+}
+
+sealed class StreamingOversizedHttpContent : HttpContent
+{
+    private readonly LimitlessReadStream _stream;
+
+    public StreamingOversizedHttpContent(long length)
+    {
+        _stream = new LimitlessReadStream(length);
+    }
+
+    public long Remaining => _stream.Remaining;
+
+    protected override Task SerializeToStreamAsync(
+        Stream stream,
+        TransportContext? context)
+    {
+        throw new InvalidOperationException("o cliente bufferizou o corpo inteiro");
+    }
+
+    protected override Task<Stream> CreateContentReadStreamAsync()
+    {
+        return Task.FromResult<Stream>(_stream);
+    }
+
+    protected override bool TryComputeLength(out long length)
+    {
+        length = 0;
+        return false;
+    }
+}
+
+sealed class LimitlessReadStream : Stream
+{
+    private long _remaining;
+
+    public LimitlessReadStream(long length)
+    {
+        _remaining = length;
+    }
+
+    public long Remaining => _remaining;
+
+    public override bool CanRead => true;
+
+    public override bool CanSeek => false;
+
+    public override bool CanWrite => false;
+
+    public override long Length => throw new NotSupportedException();
+
+    public override long Position
+    {
+        get => throw new NotSupportedException();
+        set => throw new NotSupportedException();
+    }
+
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        if (_remaining <= 0)
+        {
+            return 0;
+        }
+
+        int size = (int)Math.Min(count, _remaining);
+        Array.Clear(buffer, offset, size);
+        _remaining -= size;
+        return size;
+    }
+
+    public override void Flush()
+    {
+    }
+
+    public override long Seek(long offset, SeekOrigin origin)
+    {
+        throw new NotSupportedException();
+    }
+
+    public override void SetLength(long value)
+    {
+        throw new NotSupportedException();
+    }
+
+    public override void Write(byte[] buffer, int offset, int count)
+    {
+        throw new NotSupportedException();
+    }
+}
+
+sealed class FakeSeerrClient : ISeerrClient
+{
+    public SeerrTrendingFetchResult Result { get; set; } = new SeerrTrendingFetchResult();
+
+    public int Calls { get; private set; }
+
+    public Task<SeerrTrendingFetchResult> FetchTrendingAsync(
+        string baseUrl,
+        string apiKey,
+        string window,
+        int pages,
+        CancellationToken cancellationToken)
+    {
+        Calls++;
+        return Task.FromResult(Result);
+    }
+}
+
+sealed class FixedConfigurationProvider : ITrendingConfigurationProvider
+{
+    public FixedConfigurationProvider(PluginConfiguration configuration)
+    {
+        Current = configuration;
+    }
+
+    public PluginConfiguration Current { get; }
+}
+
+sealed class MemoryTrendingCacheStore : ITrendingCacheStore
+{
+    public MemoryTrendingCacheStore(TrendingCache? cache = null)
+    {
+        Cache = cache;
+    }
+
+    public TrendingCache? Cache { get; set; }
+
+    public TrendingCache? Load() => Cache;
+
+    public void Save(TrendingCache cache) => Cache = cache;
+}
+
+sealed class FakeLookup : ITrendingLibraryLookup
+{
+    public Dictionary<string, string> FoundByTmdb { get; } =
+        new Dictionary<string, string>(StringComparer.Ordinal);
+
+    public HashSet<string> ValidItemIds { get; } = new HashSet<string>(StringComparer.Ordinal);
+
+    public Dictionary<string, string> RenamedItemIds { get; } =
+        new Dictionary<string, string>(StringComparer.Ordinal);
+
+    public Dictionary<Guid, HashSet<string>> HiddenItemIds { get; } =
+        new Dictionary<Guid, HashSet<string>>();
+
+    public List<Guid> ResolveCalls { get; } = new List<Guid>();
+
+    public string? FindItemId(TrendingCandidate candidate)
+    {
+        string key = candidate.MediaType + ":" + candidate.TmdbId;
+        return FoundByTmdb.TryGetValue(key, out string? itemId) ? itemId : null;
+    }
+
+    public TrendingResolution Resolve(TrendingItem cached, Guid userId)
+    {
+        ResolveCalls.Add(userId);
+
+        if (HiddenItemIds.TryGetValue(userId, out HashSet<string>? hidden) &&
+            hidden.Contains(cached.ItemId))
+        {
+            return TrendingResolution.HiddenItem();
+        }
+
+        if (ValidItemIds.Contains(cached.ItemId))
+        {
+            return TrendingResolution.VisibleItem(cached);
+        }
+
+        if (RenamedItemIds.TryGetValue(cached.ItemId, out string? renamed))
+        {
+            return TrendingResolution.VisibleItem(
+                new TrendingItem
+                {
+                    MediaType = cached.MediaType,
+                    TmdbId = cached.TmdbId,
+                    ItemId = renamed,
+                },
+                itemIdChanged: true);
+        }
+
+        string? found = FindItemId(new TrendingCandidate
+        {
+            MediaType = cached.MediaType,
+            TmdbId = cached.TmdbId,
+        });
+
+        return found is null
+            ? TrendingResolution.MissingItem()
+            : TrendingResolution.VisibleItem(new TrendingItem
+            {
+                MediaType = cached.MediaType,
+                TmdbId = cached.TmdbId,
+                ItemId = found,
+            });
+    }
+}
+
+sealed class FakeTrendingControllerService : ITrendingService
+{
+    public Guid? LastUserId { get; private set; }
+
+    public bool? LastForce { get; private set; }
+
+    public TrendingResponse GetCurrent(Guid userId)
+    {
+        LastUserId = userId;
+        return new TrendingResponse { Enabled = true };
+    }
+
+    public Task<TrendingRefreshResult> RefreshAsync(
+        bool force,
+        CancellationToken cancellationToken)
+    {
+        LastForce = force;
+        return Task.FromResult(new TrendingRefreshResult
+        {
+            Configured = true,
+            Reachable = true,
+        });
+    }
 }
