@@ -1,0 +1,21 @@
+[
+  {
+    "guid": "08f615ea-2107-4f04-89cc-091035f54448",
+    "name": "Media Bar",
+    "description": "Slideshow of movies and TV shows on the Jellyfin home page.",
+    "overview": "Shows a rotating bar with backdrops, logos and details of movies and TV shows at the top of the Jellyfin home page. Requires the File Transformation plugin.",
+    "owner": "iMund",
+    "category": "General",
+    "imageUrl": "https://raw.githubusercontent.com/iMund/jellyfin-plugin-media-bar/main/src/logo.png",
+    "versions": [
+      {
+        "version": "3.0.4.0",
+        "changelog": "Fixes endpoints, SVG, cache and version for Jellyfin 12.4.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/iMund/jellyfin-plugin-media-bar/releases/download/v3.0.4.0/MediaBar-12.4.0.zip",
+        "checksum": "0cb00e36f4246a2894b7378ac07cc99b",
+        "timestamp": "2026-12-07T13:27:25Z"
+      }
+    ]
+  }
+]
