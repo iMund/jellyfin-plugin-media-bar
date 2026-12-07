@@ -66,7 +66,7 @@ meta = {
     "name": "Media Bar",
     "description": "Slideshow of movies and TV shows on the Jellyfin home page.",
     "overview": "Shows a rotating bar with backdrops, logos and details of movies and TV shows at the top of the Jellyfin home page.",
-    "owner": "IAmParadox27",
+    "owner": "iMund (based on the work of MakD and IAmParadox27)",
     "category": "General",
     "version": "$PLUGIN_VERSION",
     "targetAbi": "$TARGET_ABI",

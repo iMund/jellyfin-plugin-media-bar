@@ -13,6 +13,8 @@
 	<a href='https://ko-fi.com/iamparadox27' target='_blank'><img height='20' style='border:0px;height:20px;' src='https://storage.ko-fi.com/cdn/kofi4.png?v=6' border='0' alt='Buy Me a Coffee at ko-fi.com' /></a>
 </p>
 
+Based on the original Media Bar by [MakD](https://github.com/MakD/Jellyfin-Media-Bar) and [IAmParadox27](https://github.com/IAmParadox27/jellyfin-plugin-media-bar).
+
 ## Reporting Issues
 
 If you face issues relating to the visuals or behaviour of buttons added by the Media Bar please report them on MakD's repo (the one this is forked from). This plugin pulls the content from their repo directly and is only in control of adding it without the need for modifying your JF install files.
@@ -89,7 +91,7 @@ This is common, particularly on a fresh install. The first thing you should try 
 ![image](https://github.com/user-attachments/assets/6f8c3fc7-89a3-4475-b8a6-cd4a58d51b84)
 
 ## Credits
-Credits for this plugin go to @MakD for his original work and to @BobHasNoSoul and @SethBacon for their influence to MakD. For full credits see below in the original README content
+Credits for this fork go to @MakD for the original Media Bar, to @IAmParadox27 for the Jellyfin plugin it is based on, and to @BobHasNoSoul and @SethBacon for their influence on MakD. For full credits see the original README content below.
 
 ## Original README
 
