@@ -1,6 +1,6 @@
 # Segurança do Media Bar: endpoints anônimos, SVG e versão
 
-Status: implementado e validado no `JellyfinTeste` em 07/12/2026. Commit e release autorizados pelo dono; execução em andamento. A instalação de produção continua na 3.0.3.0 até a release ser publicada.
+Status: concluído em 07/12/2026. Versão 3.0.4.0 publicada na release e instalada em produção, com a 3.0.3.0 guardada em backup. Produção validada depois do restart.
 
 ## 1. Problema
 
@@ -109,7 +109,7 @@ Mutações que os testes precisam pegar:
 2. Build 12.4 com 0 avisos e 0 erros; `dist/MediaBar-12.4.0.zip` na versão 3.0.4.0.
 3. `JellyfinTeste`: instalar a 3.0.4.0 ao lado da 3.0.3.0 (sem apagar a antiga), reiniciar, conferir injeção, asset, página de configuração e os endpoints com `curl` (401/404/200).
 4. ETag real: obter o `ETag`, pedir de novo com lista, `W/` e `*`, conferir 304; com valor errado, 200.
-5. Produção: não instalar a 3.0.4.0 sem pedido. A 3.0.3.0 instalada continua sendo a versão de teste do dono.
+5. Produção: instalar a 3.0.4.0 só com pedido do dono; guardar a pasta antiga em backup e validar depois do restart.
 
 ## 7. Riscos e limites
 
@@ -141,12 +141,15 @@ Mutações que os testes precisam pegar:
   7. `in` no lugar de `hasOwnProperty`: a chave `constructor` falha.
   8. `use` sem alvo não removido: o cenário de SVG perigoso falha.
 
-### 8.2 Pacote
+### 8.2 Pacote e release
 
 - `dist/MediaBar-12.4.0.zip` na versão `3.0.4.0`, `targetAbi 12.4.0.0`, `autoUpdate: false`.
 - sha256 do zip de release: `83f160ecbe6c549947bad48953acc4d2400cb450709f9e529395c8f241f09710` (o timestamp do `meta.json` muda a cada build; a DLL tem hash fixo).
 - sha256 da DLL: `0ad5656154771182c3b55319057c6dfe3d981254f90e5caaeabec53a0bfa2ce6`.
 - Três arquivos no zip: DLL, `meta.json` e `logo.png`.
+- Release: https://github.com/iMund/jellyfin-plugin-media-bar/releases/tag/v3.0.4.0
+- Asset publicado em `https://github.com/iMund/jellyfin-plugin-media-bar/releases/download/v3.0.4.0/MediaBar-12.4.0.zip`; o hash do asset na release confere com o zip local.
+- Commits: `f1334fc` (código, testes e plano) e `c39bb46` (README e status do plano), enviados para `main`; tag `v3.0.4.0` enviada.
 
 ### 8.3 JellyfinTeste
 
@@ -162,10 +165,25 @@ Mutações que os testes precisam pegar:
 
 ### 8.4 Produção
 
-- Não foi tocada neste ciclo. Continua com o Media Bar 3.0.3.0 instalado.
-- A 3.0.4.0 só vai para produção se o dono pedir.
+- Container `jellyfin` em `tavares@192.168.3.251`, Jellyfin 12.4.0.
+- Zip copiado da release local conferido por sha256 no servidor antes de extrair: `83f160ec...f09710`.
+- Container parado, `MediaBar_3.0.3.0` movida para `/srv/docker/jellyfin/config/plugins-backup/MediaBar_3.0.3.0-20261207-102747` e `MediaBar_3.0.4.0` extraída em `/srv/docker/jellyfin/config/plugins/MediaBar_3.0.4.0`. Nada foi apagado.
+- DLL instalada confere com o hash da release: `0ad56561...bfa2ce6`.
+- Log: `Loaded plugin: Media Bar 3.0.4.0`, sem erro nem aviso do plugin.
+- `/web/index.html` contém `window.MediaBarConfig` e `src="../MediaBar/slideshowpure.js?v=3.0.4.0"`.
+- `/MediaBar/slideshowpure.js?v=3.0.4.0`: 200 `text/javascript`; `/MediaBar/slideshowpure.css?v=3.0.4.0`: 200 `text/css`; arquivo inexistente: 404.
+- `GET /MediaBar/WebConfig` anônimo: 401. `POST /MediaBar/Avatar/List` anônimo: 404.
+- ETag real `"6BBA2B7B...D88017D"`: exato 304, em lista 304, `W/` 304, `*` 304, diferente 200.
+- O servidor só aceita a medição por `127.0.0.1:8096`; a porta 8096 não responde pela rede da minha máquina (bloqueio de rede, não do plugin).
+- Rollback, se precisar: parar o container, remover `MediaBar_3.0.4.0`, mover `MediaBar_3.0.3.0-20261207-102747` de volta para `plugins/MediaBar_3.0.3.0` e iniciar o container.
 
-### 8.5 Próximo passo
+### 8.5 Teste da barra com itens
 
-- Autorizar (ou não) commit, push e release `3.0.4.0`. No release, atualizar o README (pasta `MediaBar_3.0.4.0` e link da release) e publicar o asset com o hash acima.
-- Se o dono quiser testar a barra com itens antes disso, usar a 3.0.3.0 que já está em produção: criar uma playlist com 2–3 itens que tenham logo, desligar “Use physical avatars file” e preencher “Avatars Playlist”; ou deixar itens com sinopse, logo e não vistos na biblioteca. A barra ignora item sem logo, sem sinopse ou já visto no modo automático.
+- A barra automática só mostra filme ou série não visto, com sinopse e com logo. Depois da limpeza da biblioteca, se sobraram só itens vistos ou sem logo, ela fica vazia por desenho.
+- Para testar sem mexer na biblioteca: criar playlist com 2–3 itens que tenham logo, desligar “Use physical avatars file” e preencher “Avatars Playlist”. Recarregar a home com `Ctrl+Shift+R`.
+- Para voltar ao normal: apagar o nome da playlist e ligar a opção de novo.
+
+### 8.6 Pendências
+
+- Teste visual da barra com itens reais fica com o dono; a biblioteca de teste não tem itens elegíveis.
+- A revisão independente por subagente não abriu por limite de uso da conta; foi feita uma segunda passada manual sobre o diff.
