@@ -70,6 +70,14 @@ const CONFIG = {
 
   // ms to wait for playback to actually begin before resuming the slideshow. Guards a silent failure.
   trailerPlaybackWatchdogMs: 4000,
+  // ms to wait for a slide build before releasing the transition lock.
+  transitionWatchdogMs: 8000,
+  // ms to wait for a local trailer URL or SponsorBlock lookup.
+  trailerLookupTimeoutMs: 3000,
+  // ms to wait for the trailer player host to be created and ready.
+  trailerCreateTimeoutMs: 12000,
+  // ms to wait for a Jellyfin API read before aborting.
+  requestTimeoutMs: 15000,
   // 0-100. Volume once unmuted. Trailers always start muted.
   trailerVolume: 50,
 
@@ -153,6 +161,10 @@ const CONFIG_RULES = {
   youtubeApiLoadTimeoutMs: [1000, 60000],
   trailerStartDelayMs: [0, 60000],
   trailerPlaybackWatchdogMs: [500, 60000],
+  transitionWatchdogMs: [500, 60000],
+  trailerLookupTimeoutMs: [500, 30000],
+  trailerCreateTimeoutMs: [1000, 60000],
+  requestTimeoutMs: [1000, 120000],
   trailerVolume: [0, 100],
   touchLayoutMaxWidth: [320, 2000],
   loadingScreenTimeoutMs: [1000, 120000],
@@ -183,6 +195,8 @@ const STRUCTURAL_CONFIG_KEYS = new Set([
   "useBlurHashPlaceholder",
   "libraries",
   "trailerLibraries",
+  "enableTrailers",
+  "preferLocalTrailers",
 ]);
 
 const lockedConfigKeys = new Set();
@@ -240,7 +254,12 @@ const applyImageSvgOverrides = (svgs) => {
 const applyConfig = (source, options = {}) => {
   if (!source || typeof source !== "object") return [];
 
-  const { trusted = false, sentinel = null, label = "override" } = options;
+  const {
+    trusted = false,
+    sentinel = null,
+    lockApplied = false,
+    label = "override",
+  } = options;
   const changed = [];
 
   if (trusted && Array.isArray(source.lock)) {
@@ -273,6 +292,8 @@ const applyConfig = (source, options = {}) => {
       );
       continue;
     }
+
+    if (lockApplied) lockedConfigKeys.add(key);
 
     if (CONFIG[key] !== clean) {
       CONFIG[key] = clean;
@@ -339,11 +360,22 @@ const readUrlConfig = () => {
 };
 
 const setConfig = (patch) => {
-  saveStoredConfig(patch);
-  const changed = applyConfig(patch, { label: "runtime" });
+  const filtered = {};
+  for (const [rawKey, value] of Object.entries(patch || {})) {
+    const key =
+      rawKey in CONFIG ? rawKey : rawKey.charAt(0).toLowerCase() + rawKey.slice(1);
+    if (lockedConfigKeys.has(key)) continue;
+    filtered[rawKey] = value;
+  }
+
+  saveStoredConfig(filtered);
+  const changed = applyConfig(filtered, { label: "runtime" });
 
   if (changed.includes("shuffleInterval") && STATE.slideshow.slideInterval) {
-    STATE.slideshow.slideInterval.interval = CONFIG.shuffleInterval;
+    const timer = STATE.slideshow.slideInterval;
+    const wasRunning = Boolean(timer.timerId || timer.resumeId);
+    timer.setInterval(CONFIG.shuffleInterval);
+    if (wasRunning) SlideshowManager.setProgressRunning(true);
   }
 
   if (changed.some((key) => STRUCTURAL_CONFIG_KEYS.has(key))) {
@@ -361,12 +393,17 @@ const clearStoredConfig = () => {
   }
 };
 
+applyConfig(window.SlideshowConfig, { trusted: true, label: "index.html" });
 applyConfig(window.MediaBarConfig, {
   trusted: true,
   sentinel: -1,
+  lockApplied: true,
   label: "plugin",
 });
-applyConfig(window.SlideshowConfig, { trusted: true, label: "index.html" });
+
+// The injected config is the only source for the plugin on/off switch; it is
+// not a slideshow option, so it does not go through applyConfig.
+const pluginEnabled = window.MediaBarConfig?.Enabled !== "Disabled";
 
 const CONFIG_SERVER_DEFAULTS = JSON.parse(JSON.stringify(CONFIG));
 
@@ -390,18 +427,32 @@ const STATE = {
     isBootstrapping: false,
     signOutWatcherAttached: false,
     listenersAttached: false,
-    isTransitioning: false,
     isPaused: false,
     currentSlideIndex: 0,
     containerFocused: false,
     slideInterval: null,
     itemIds: [],
     loadedItems: {},
-    createdSlides: {},
+    builds: {},
+    dataGeneration: 0,
+    visibilityEpoch: 0,
+    loadPromise: null,
 
-    slideVideoIds: {},
-    trailerStartTimer: null,
-    trailerWatchdog: null,
+    transition: {
+      token: 0,
+      active: false,
+      owner: 0,
+      targetIndex: -1,
+      watchdogId: null,
+      endTimerId: null,
+      watchdogResolve: null,
+    },
+
+    trailer: {
+      status: "idle",
+      current: null,
+      nextId: 0,
+    },
 
     trailerLibraryIds: null,
     firstSlideShown: false,
@@ -412,10 +463,9 @@ const STATE = {
     homeRenderWatched: false,
     totalItems: 0,
     isLoading: false,
-    players: {},
     ytPromise: null,
+    ytFailedAt: 0,
     isMuted: true,
-    isVideoPlaying: false,
   },
 };
 
@@ -479,6 +529,35 @@ const loadYouTubeAPI = () => {
     }, CONFIG.youtubeApiLoadTimeoutMs);
   });
   return STATE.slideshow.ytPromise;
+};
+
+const fetchWithTimeout = async (
+  input,
+  init = {},
+  timeoutMs = CONFIG.requestTimeoutMs,
+  externalSignal = null,
+) => {
+  const controller = new AbortController();
+  const abort = () => {
+    try {
+      controller.abort();
+    } catch (error) {
+
+    }
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) abort();
+    else externalSignal.addEventListener("abort", abort, { once: true });
+  }
+
+  const timer = setTimeout(abort, timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener("abort", abort);
+  }
 };
 
 const mark = (name) => {
@@ -742,48 +821,34 @@ const initLoadingScreen = () => {
 const resetSlideshowState = () => {
   console.log("🔄 Resetting slideshow state...");
 
-  if (STATE.slideshow.slideInterval) {
-    STATE.slideshow.slideInterval.stop();
-  }
+  STATE.slideshow.dataGeneration++;
+  SlideshowManager.cancelTransition();
+  SlideshowManager.stopTrailer(null, { sync: false });
+  SlideCreator.clearBuilds();
 
-  destroyAllPlayers();
+  STATE.slideshow.slideInterval?.stop();
+  STATE.slideshow.slideInterval = null;
 
+  SettingsPanel.forceClose?.();
   PageBackdrop.clear();
 
-  const container = document.getElementById("slides-container");
-  if (container) {
-    container.remove();
-  }
+  document.getElementById("slides-container")?.remove();
 
   STATE.slideshow.hasInitialized = false;
-  STATE.slideshow.isTransitioning = false;
   STATE.slideshow.isPaused = false;
   STATE.slideshow.currentSlideIndex = 0;
   STATE.slideshow.containerFocused = false;
-  STATE.slideshow.slideInterval = null;
   STATE.slideshow.itemIds = [];
   STATE.slideshow.loadedItems = {};
-  STATE.slideshow.createdSlides = {};
   STATE.slideshow.totalItems = 0;
-  STATE.slideshow.isVideoPlaying = false;
+  STATE.slideshow.firstSlideShown = false;
+  STATE.slideshow.hoverHeld = false;
   STATE.slideshow.trailerLibraryIds = null;
+  STATE.slideshow.loadPromise = null;
+  STATE.slideshow.isLoading = false;
+  STATE.slideshow.ytFailedAt = 0;
 
   STATE.jellyfinData.views = null;
-};
-
-const destroyAllPlayers = () => {
-  Object.keys(STATE.slideshow.players).forEach((itemId) => {
-    const player = STATE.slideshow.players[itemId];
-    if (player && typeof player.destroy === "function") {
-      try {
-        player.destroy();
-      } catch (error) {
-        console.warn("Error destroying player:", error);
-      }
-    }
-  });
-  STATE.slideshow.players = {};
-  STATE.slideshow.isVideoPlaying = false;
 };
 
 const waitForSignIn = () => {
@@ -820,6 +885,12 @@ const waitForSignIn = () => {
 
 const bootstrap = async () => {
   if (STATE.slideshow.hasInitialized || STATE.slideshow.isBootstrapping) return;
+
+  if (!pluginEnabled) {
+    console.log("Slideshow: disabled in the plugin configuration.");
+    return;
+  }
+
   STATE.slideshow.isBootstrapping = true;
 
   mark("bootstrap-start");
@@ -841,10 +912,13 @@ const bootstrap = async () => {
 
     await slidesInit();
 
-    if (
-      STATE.slideshow.credentialsRejected &&
-      STATE.slideshow.startedFromStoredCredentials
-    ) {
+    if (STATE.slideshow.startedFromStoredCredentials) {
+      if (STATE.slideshow.loadPromise) {
+        await STATE.slideshow.loadPromise;
+      }
+
+      if (!STATE.slideshow.credentialsRejected) return;
+
       STATE.slideshow.credentialsRejected = false;
       resetSlideshowState();
       STATE.slideshow.isBootstrapping = false;
@@ -976,6 +1050,7 @@ const SlideUtils = {
 
     container.classList.toggle("layout-plate", CONFIG.layout === "plate");
     container.classList.toggle("layout-marquee", CONFIG.layout === "marquee");
+    container.setAttribute("tabindex", "-1");
 
     const root = document.documentElement;
     root.classList.toggle("sspure-plate", CONFIG.layout === "plate");
@@ -1046,52 +1121,6 @@ const trailersAllowedFor = (item) => {
   if (!item.LibraryId) return true;
   return allowed.has(item.LibraryId);
 };
-
-const createLocalPlayer = (video) => ({
-  isLocal: true,
-  element: video,
-  playVideo() {
-
-    const started = video.play();
-    if (started && typeof started.catch === "function") {
-      started.catch(() => {
-        video.dispatchEvent(new Event("error"));
-      });
-    }
-  },
-  pauseVideo() {
-    video.pause();
-  },
-  seekTo(seconds) {
-    try {
-      video.currentTime = seconds || 0;
-    } catch (error) {
-
-    }
-  },
-  mute() {
-    video.muted = true;
-  },
-  unMute() {
-    video.muted = false;
-  },
-  setVolume(percent) {
-    video.volume = Math.max(0, Math.min(1, (percent || 0) / 100));
-  },
-  getPlayerState() {
-    return video.paused ? 2 : 1;
-  },
-  destroy() {
-    try {
-      video.pause();
-      video.removeAttribute("src");
-      video.load();
-      video.remove();
-    } catch (error) {
-
-    }
-  },
-});
 
 const BlurHash = {
   DIGITS:
@@ -1303,7 +1332,7 @@ const LocalizationUtils = {
           return;
         }
 
-        const response = await fetch(chunkUrl);
+        const response = await fetchWithTimeout(chunkUrl, {}, CONFIG.requestTimeoutMs);
         if (!response.ok) {
           throw new Error(
             `Failed to fetch translations: ${response.statusText}`,
@@ -1390,16 +1419,18 @@ const ApiUtils = {
     ].join("&");
   },
 
-  async fetchItemsByIds(ids) {
+  async fetchItemsByIds(ids, guard = null) {
     if (!ids.length) return [];
 
     try {
-      const response = await fetch(
+      const response = await fetchWithTimeout(
         `${STATE.jellyfinData.serverAddress}/Items` +
           `?Ids=${ids.map(encodeURIComponent).join(",")}` +
           `&Recursive=true&${this.itemFieldsQuery()}`,
         { headers: this.getAuthHeaders() },
       );
+
+      if (guard && !guard()) return [];
 
       if (!response.ok) {
         if (response.status === 401 || response.status === 403) {
@@ -1410,6 +1441,7 @@ const ApiUtils = {
       }
 
       const { Items: items = [] } = await response.json();
+      if (guard && !guard()) return [];
       return items;
     } catch (error) {
       console.error("Error fetching listed items:", error);
@@ -1417,15 +1449,18 @@ const ApiUtils = {
     }
   },
 
-  async getSkipSegments(videoId) {
+  async getSkipSegments(videoId, { signal } = {}) {
 
     if (!CONFIG.enableSponsorBlock) return 0;
 
     try {
 
       const categories = '["intro"]';
-      const response = await fetch(
+      const response = await fetchWithTimeout(
         `https://sponsor.ajay.app/api/skipSegments?videoID=${videoId}&categories=${categories}`,
+        {},
+        CONFIG.trailerLookupTimeoutMs,
+        signal,
       );
 
       if (response.status === 200) {
@@ -1445,10 +1480,12 @@ const ApiUtils = {
     }
   },
 
-  async fetchListEntries() {
+  async fetchListEntries(guard = null) {
     try {
       const listFileName = `${STATE.jellyfinData.serverAddress}/web/avatars/list.txt?userId=${STATE.jellyfinData.userId}`;
-      const response = await fetch(listFileName);
+      const response = await fetchWithTimeout(listFileName, {}, CONFIG.requestTimeoutMs);
+
+      if (guard && !guard()) return EMPTY_LIST;
 
       if (!response.ok) {
 
@@ -1512,9 +1549,9 @@ const ApiUtils = {
     }
   },
 
-  async fetchItemsByFilter(filter) {
+  async fetchItemsByFilter(filter, guard = null) {
     try {
-      const response = await fetch(
+      const response = await fetchWithTimeout(
         `${STATE.jellyfinData.serverAddress}/Items` +
           `?IncludeItemTypes=Movie,Series&Recursive=true` +
           `&${filter.param}=${encodeURIComponent(filter.value)}` +
@@ -1522,6 +1559,8 @@ const ApiUtils = {
           `&${this.itemFieldsQuery()}`,
         { headers: this.getAuthHeaders() },
       );
+
+      if (guard && !guard()) return [];
 
       if (!response.ok) {
         console.warn(
@@ -1543,11 +1582,15 @@ const ApiUtils = {
     }
   },
 
-  async fetchListedItems(entries) {
+  async fetchListedItems(entries, guard = null) {
     const [byId, ...byFilter] = await Promise.all([
-      entries.ids.length ? this.fetchItemsByIds(entries.ids) : [],
-      ...entries.filters.map((filter) => this.fetchItemsByFilter(filter)),
+      entries.ids.length ? this.fetchItemsByIds(entries.ids, guard) : [],
+      ...entries.filters.map((filter) =>
+        this.fetchItemsByFilter(filter, guard),
+      ),
     ]);
+
+    if (guard && !guard()) return [];
 
     const seen = new Set();
     const merged = [];
@@ -1560,8 +1603,8 @@ const ApiUtils = {
     return merged;
   },
 
-  async fetchItemPage(types, limit, library = null) {
-    const response = await fetch(
+  async fetchItemPage(types, limit, library = null, guard = null) {
+    const response = await fetchWithTimeout(
       `${STATE.jellyfinData.serverAddress}/Items` +
         `?IncludeItemTypes=${types}&Recursive=true&hasOverview=true` +
         `&imageTypes=Logo,Backdrop&SortBy=Random&isPlayed=False` +
@@ -1571,6 +1614,8 @@ const ApiUtils = {
         headers: this.getAuthHeaders(),
       },
     );
+
+    if (guard && !guard()) return [];
 
     if (!response.ok) {
 
@@ -1589,6 +1634,7 @@ const ApiUtils = {
     }
 
     const { Items: items = [] } = await response.json();
+    if (guard && !guard()) return [];
 
     const withLogos = items.filter((item) => item.ImageTags && item.ImageTags.Logo);
 
@@ -1597,12 +1643,16 @@ const ApiUtils = {
     return withLogos;
   },
 
-  async fetchAcrossLibraries(types, limit, libraries) {
-    if (!libraries.length) return await this.fetchItemPage(types, limit);
+  async fetchAcrossLibraries(types, limit, libraries, guard = null) {
+    if (!libraries.length) return await this.fetchItemPage(types, limit, null, guard);
 
     const pages = await Promise.all(
-      libraries.map((library) => this.fetchItemPage(types, limit, library)),
+      libraries.map((library) =>
+        this.fetchItemPage(types, limit, library, guard),
+      ),
     );
+
+    if (guard && !guard()) return [];
 
     const merged = [];
     const longest = Math.max(0, ...pages.map((page) => page.length));
@@ -1615,14 +1665,15 @@ const ApiUtils = {
     return merged.slice(0, limit);
   },
 
-  async fetchViews() {
+  async fetchViews({ guard = null } = {}) {
     if (STATE.jellyfinData.views) return STATE.jellyfinData.views;
 
     try {
-      const response = await fetch(
+      const response = await fetchWithTimeout(
         `${STATE.jellyfinData.serverAddress}/Users/${STATE.jellyfinData.userId}/Views`,
         { headers: this.getAuthHeaders() },
       );
+      if (guard && !guard()) return [];
       if (!response.ok) {
         console.warn(
           `Slideshow: could not list libraries (${response.status}); using all.`,
@@ -1630,6 +1681,7 @@ const ApiUtils = {
         return [];
       }
       const { Items: views = [] } = await response.json();
+      if (guard && !guard()) return [];
       STATE.jellyfinData.views = views;
       return views;
     } catch (error) {
@@ -1638,10 +1690,11 @@ const ApiUtils = {
     }
   },
 
-  async resolveLibraries(names) {
+  async resolveLibraries(names, guard = null) {
     if (!names.length) return [];
 
-    const views = await this.fetchViews();
+    const views = await this.fetchViews({ guard });
+    if (guard && !guard()) return [];
     if (!views.length) return [];
 
     const matched = [];
@@ -1661,7 +1714,7 @@ const ApiUtils = {
     return matched;
   },
 
-  async fetchItemsFromServer() {
+  async fetchItemsFromServer({ guard = null } = {}) {
     try {
       if (!STATE.jellyfinData.accessToken) {
         console.warn("Access token not available. Skipping API request.");
@@ -1676,34 +1729,43 @@ const ApiUtils = {
       const movieQuota = Math.max(0, CONFIG.maxMovies || 0);
       const seriesQuota = Math.max(0, CONFIG.maxSeries || 0);
 
-      let libraries = await this.resolveLibraries(CONFIG.libraries);
+      let libraries = await this.resolveLibraries(CONFIG.libraries, guard);
+      if (guard && !guard()) return [];
 
       const trailerLibraries = await this.resolveLibraries(
         CONFIG.trailerLibraries,
+        guard,
       );
+      if (guard && !guard()) return [];
+
+      if (!libraries.length && trailerLibraries.length) {
+        libraries = await this.fetchViews({ guard });
+        if (guard && !guard()) return [];
+      }
+
       STATE.slideshow.trailerLibraryIds = new Set(
         trailerLibraries.map((view) => view.Id),
       );
-      if (!libraries.length && trailerLibraries.length) {
-        libraries = await this.fetchViews();
-      }
 
       if (!movieQuota && !seriesQuota) {
         return await this.fetchAcrossLibraries(
           "Movie,Series",
           CONFIG.maxItems,
           libraries,
+          guard,
         );
       }
 
       const [movies, series] = await Promise.all([
         movieQuota
-          ? this.fetchAcrossLibraries("Movie", movieQuota, libraries)
+          ? this.fetchAcrossLibraries("Movie", movieQuota, libraries, guard)
           : [],
         seriesQuota
-          ? this.fetchAcrossLibraries("Series", seriesQuota, libraries)
+          ? this.fetchAcrossLibraries("Series", seriesQuota, libraries, guard)
           : [],
       ]);
+
+      if (guard && !guard()) return [];
 
       const merged = movies.concat(series);
       if (merged.length) return merged;
@@ -1717,6 +1779,7 @@ const ApiUtils = {
         "Movie,Series",
         CONFIG.maxItems,
         libraries,
+        guard,
       );
     } catch (error) {
       console.error("Error fetching items:", error);
@@ -1724,11 +1787,13 @@ const ApiUtils = {
     }
   },
 
-  async fetchLocalTrailerUrl(itemId) {
+  async fetchLocalTrailerUrl(itemId, { signal } = {}) {
     try {
-      const response = await fetch(
+      const response = await fetchWithTimeout(
         `${STATE.jellyfinData.serverAddress}/Items/${itemId}/LocalTrailers`,
         { headers: this.getAuthHeaders() },
+        CONFIG.trailerLookupTimeoutMs,
+        signal,
       );
       if (!response.ok) return null;
 
@@ -1848,29 +1913,24 @@ const ApiUtils = {
 };
 
 class SlideTimer {
-
   constructor(callback, interval) {
     this.callback = callback;
     this.interval = interval;
     this.timerId = null;
-
     this.resumeId = null;
     this.startedAt = null;
     this.remaining = interval;
-    this.start();
+    this.running = false;
   }
 
   stop() {
-    if (this.timerId) {
-      clearInterval(this.timerId);
-      this.timerId = null;
-    }
-    if (this.resumeId) {
-      clearTimeout(this.resumeId);
-      this.resumeId = null;
-    }
+    clearInterval(this.timerId);
+    clearTimeout(this.resumeId);
+    this.timerId = null;
+    this.resumeId = null;
     this.remaining = this.interval;
     this.startedAt = null;
+    this.running = false;
     return this;
   }
 
@@ -1878,6 +1938,7 @@ class SlideTimer {
     if (this.timerId || this.resumeId) return this;
     this.startedAt = Date.now();
     this.remaining = this.interval;
+    this.running = true;
     this.timerId = setInterval(this.callback, this.interval);
     return this;
   }
@@ -1886,28 +1947,25 @@ class SlideTimer {
     if (!this.timerId && !this.resumeId) return this;
 
     const elapsed = this.startedAt ? Date.now() - this.startedAt : 0;
-    this.remaining = Math.max(0, this.interval - (elapsed % this.interval));
+    const rest = this.interval - (elapsed % this.interval);
+    this.remaining = rest > 0 ? rest : this.interval;
 
-    if (this.timerId) {
-      clearInterval(this.timerId);
-      this.timerId = null;
-    }
-    if (this.resumeId) {
-      clearTimeout(this.resumeId);
-      this.resumeId = null;
-    }
+    clearInterval(this.timerId);
+    clearTimeout(this.resumeId);
+    this.timerId = null;
+    this.resumeId = null;
+    this.running = false;
     return this;
   }
 
   resume() {
     if (this.timerId || this.resumeId) return this;
-
     if (this.remaining >= this.interval) return this.start();
 
     this.startedAt = Date.now() - (this.interval - this.remaining);
+    this.running = true;
     this.resumeId = setTimeout(() => {
       this.resumeId = null;
-
       this.startedAt = Date.now();
       this.remaining = this.interval;
       this.timerId = setInterval(this.callback, this.interval);
@@ -1919,7 +1977,34 @@ class SlideTimer {
   restart() {
     return this.stop().start();
   }
+
+  setInterval(ms) {
+    const wasRunning = Boolean(this.timerId || this.resumeId);
+    clearInterval(this.timerId);
+    clearTimeout(this.resumeId);
+    this.timerId = null;
+    this.resumeId = null;
+    this.interval = ms;
+    this.remaining = ms;
+    this.startedAt = wasRunning ? Date.now() : null;
+    this.running = false;
+    if (wasRunning) {
+      this.running = true;
+      this.timerId = setInterval(this.callback, this.interval);
+    }
+    return this;
+  }
 }
+
+const isHomeVisible = () => {
+  const route = (window.location.hash || "").split("?")[0];
+  if (route !== "#/home.html" && route !== "#/home") return false;
+
+  const activeTab = document.querySelector(".emby-tab-button-active");
+  if (!activeTab) return true;
+  const index = activeTab.getAttribute("data-index");
+  return index === null || index === "0";
+};
 
 const VisibilityObserver = {
   wasVisible: false,
@@ -1944,31 +2029,23 @@ const VisibilityObserver = {
     const container = document.getElementById("slides-container");
     if (!container) return;
 
-    const activeTab = document.querySelector(".emby-tab-button-active");
-    const hash = window.location.hash;
-    const onHome = hash === "#/home.html" || hash === "#/home";
-
-    const isVisible =
-      onHome &&
-      (activeTab ? activeTab.getAttribute("data-index") === "0" : true);
-
-    const display = isVisible ? "block" : "none";
-    if (display !== this.lastDisplay) {
-      container.style.display = display;
-      this.lastDisplay = display;
-    }
+    const isVisible = isHomeVisible();
+    container.style.display = isVisible ? "block" : "none";
 
     if (isVisible === this.wasVisible) return;
 
     if (isVisible) {
       SlideshowManager.updateCurrentSlide(STATE.slideshow.currentSlideIndex);
     } else {
-      if (STATE.slideshow.slideInterval) STATE.slideshow.slideInterval.stop();
-      SlideshowManager.clearSlideTimers();
-      destroyAllPlayers();
-      container.querySelectorAll(".slide").forEach((slide) => slide.remove());
-      STATE.slideshow.createdSlides = {};
-      STATE.slideshow.slideVideoIds = {};
+      STATE.slideshow.visibilityEpoch++;
+      SlideshowManager.cancelTransition();
+      SlideshowManager.stopTrailer(null, { sync: false });
+      STATE.slideshow.slideInterval?.stop();
+      SlideshowManager.setProgressRunning(false);
+      STATE.slideshow.hoverHeld = false;
+      STATE.slideshow.containerFocused = false;
+      SettingsPanel.forceClose?.();
+      SlideCreator.clearBuilds();
       PageBackdrop.clear();
     }
 
@@ -2169,6 +2246,8 @@ const PageBackdrop = {
   },
 };
 
+let slideBuildCounter = 0;
+
 const SlideCreator = {
 
   buildImageUrl(item, imageType, index, serverAddress, quality) {
@@ -2300,12 +2379,6 @@ const SlideCreator = {
           id: `trailer-${item.Id}`,
         });
 
-        const playerDiv = SlideUtils.createElement("div", {
-          className: "video-player",
-          id: `yt-player-${item.Id}`,
-        });
-
-        trailerContainer.appendChild(playerDiv);
         slide.appendChild(trailerContainer);
       }
     }
@@ -2855,85 +2928,362 @@ const SlideCreator = {
     return button;
   },
 
-  async createSlideForItemId(itemId) {
-    try {
-      if (STATE.slideshow.createdSlides[itemId]) {
-        return document.querySelector(`.slide[data-item-id="${itemId}"]`);
+  ensureSlide(itemId, { generation, epoch } = {}) {
+    const gen = generation ?? STATE.slideshow.dataGeneration;
+    const vis = epoch ?? STATE.slideshow.visibilityEpoch;
+    const existing = STATE.slideshow.builds[itemId];
+
+    if (existing) {
+      const sameGeneration =
+        existing.generation === gen && existing.epoch === vis;
+
+      if (!sameGeneration) {
+        this.discardBuild(existing);
+      } else if (existing.complete && !existing.slide?.isConnected) {
+        this.discardBuild(existing);
+      } else {
+        return existing;
       }
+    }
 
-      const container = SlideUtils.getOrCreateSlidesContainer();
+    const build = {
+      id: `${itemId}:${++slideBuildCounter}`,
+      itemId,
+      generation: gen,
+      epoch: vis,
+      promise: null,
+      slide: null,
+      trailerContainer: null,
+      trailer: null,
+      complete: false,
+      discarded: false,
+      controller: null,
+    };
 
+    STATE.slideshow.builds[itemId] = build;
+    build.promise = this.buildSlide(build);
+    return build;
+  },
+
+  async buildSlide(build) {
+    const { itemId } = build;
+
+    try {
       const item = STATE.slideshow.loadedItems[itemId];
       if (!item || !item.Id) {
         console.warn(`Slideshow: no item data for ${itemId}, skipping slide.`);
+        this.discardBuild(build);
         return null;
       }
 
-      const slideParts = this.createSlideElement(
+      const parts = this.createSlideElement(
         item,
         item.Type === "Movie" ? "Movie" : "TV Show",
       );
-      if (!slideParts) return null;
+      if (!parts) {
+        this.discardBuild(build);
+        return null;
+      }
 
-      const { slide, videoId, hasLocalTrailer, trailerContainer } = slideParts;
+      build.slide = parts.slide;
+      build.trailerContainer = parts.trailerContainer;
 
-      container.appendChild(slide);
-      STATE.slideshow.createdSlides[itemId] = true;
+      const container = SlideUtils.getOrCreateSlidesContainer();
+      container.appendChild(build.slide);
 
-      STATE.slideshow.slideVideoIds[itemId] = videoId || null;
+      if (!this.isCurrentBuild(build)) {
+        this.discardBuild(build);
+        return null;
+      }
 
-      if (hasLocalTrailer) {
-        const trailerUrl = await ApiUtils.fetchLocalTrailerUrl(itemId);
+      if (parts.hasLocalTrailer || parts.videoId) {
+        build.controller = new AbortController();
+        const lookupTimer = setTimeout(() => {
+          try {
+            build.controller.abort();
+          } catch (error) {
 
-        if (trailerUrl && document.getElementById(`trailer-${itemId}`)) {
-          const video = SlideUtils.createElement("video", {
-            className: "local-trailer",
-            src: trailerUrl,
-
-            muted: "",
-            playsinline: "",
-            preload: "metadata",
-            disablepictureinpicture: "",
-            tabIndex: "-1",
-          });
-          video.muted = true;
-
-          video.addEventListener("playing", () =>
-            SlideshowManager.onTrailerPlaying(itemId, trailerContainer),
-          );
-          video.addEventListener("ended", () =>
-            SlideshowManager.onTrailerEnded(itemId, trailerContainer),
-          );
-          video.addEventListener("error", () =>
-            SlideshowManager.onPlayerError(
-              { data: "local" },
-              itemId,
-              trailerContainer,
-            ),
-          );
-
-          const host = document.getElementById(`yt-player-${itemId}`);
-          if (host) {
-            host.textContent = "";
-            host.appendChild(video);
           }
-          STATE.slideshow.players[itemId] = createLocalPlayer(video);
-          STATE.slideshow.slideVideoIds[itemId] = `local:${itemId}`;
-        } else {
+        }, CONFIG.trailerLookupTimeoutMs);
 
-          STATE.slideshow.slideVideoIds[itemId] = null;
+        try {
+          if (parts.hasLocalTrailer) {
+            const url = await ApiUtils.fetchLocalTrailerUrl(itemId, {
+              signal: build.controller.signal,
+            });
+            if (!this.isCurrentBuild(build)) {
+              this.discardBuild(build);
+              return null;
+            }
+            if (url) build.trailer = { kind: "local", url };
+          } else if (parts.videoId) {
+            const startAt = await ApiUtils.getSkipSegments(parts.videoId, {
+              signal: build.controller.signal,
+            });
+            if (!this.isCurrentBuild(build)) {
+              this.discardBuild(build);
+              return null;
+            }
+            build.trailer = {
+              kind: "youtube",
+              videoId: parts.videoId,
+              startAt: Number(startAt) || 0,
+            };
+          }
+        } catch (error) {
+          if (!build.discarded) {
+            console.warn(
+              `Slideshow: trailer lookup failed for ${itemId}; continuing without it.`,
+              error,
+            );
+          }
+          build.trailer = null;
+        } finally {
+          clearTimeout(lookupTimer);
         }
-      } else if (videoId) {
-        const startTime = await ApiUtils.getSkipSegments(videoId);
+      }
 
-        loadYouTubeAPI().then((YT) => {
-          if (!YT) return;
-          if (!document.getElementById(`trailer-${itemId}`)) return;
+      if (!this.isCurrentBuild(build)) {
+        this.discardBuild(build);
+        return null;
+      }
 
-          STATE.slideshow.players[itemId] = new YT.Player(
-            `yt-player-${itemId}`,
-            {
-              videoId: videoId,
+      build.complete = true;
+      return build;
+    } catch (error) {
+      console.error("Error creating slide for item:", error, itemId);
+      this.discardBuild(build);
+      return null;
+    }
+  },
+
+  isCurrentBuild(build) {
+    return Boolean(
+      build &&
+        !build.discarded &&
+        STATE.slideshow.builds[build.itemId] === build &&
+        build.generation === STATE.slideshow.dataGeneration &&
+        build.epoch === STATE.slideshow.visibilityEpoch &&
+        build.slide?.isConnected,
+    );
+  },
+
+  discardBuild(build) {
+    if (!build || STATE.slideshow.builds[build.itemId] !== build) return false;
+
+    build.discarded = true;
+    try {
+      build.controller?.abort();
+    } catch (error) {
+
+    }
+    build.slide?.remove();
+    delete STATE.slideshow.builds[build.itemId];
+    return true;
+  },
+
+  cancelBuild(build) {
+    return this.discardBuild(build);
+  },
+
+  clearBuilds() {
+    Object.values({ ...STATE.slideshow.builds }).forEach((build) => {
+      this.discardBuild(build);
+    });
+    STATE.slideshow.builds = {};
+  },
+
+  clearTrailerHosts(build) {
+    build?.trailerContainer
+      ?.querySelectorAll(".video-player, [id^='yt-player-']")
+      .forEach((host) => host.remove());
+  },
+
+  createTrailerPlayer(build, session) {
+    return new Promise((resolve, reject) => {
+      const container = build?.trailerContainer;
+      const trailer = build?.trailer;
+      if (!container || !trailer) {
+        reject(new Error("Trailer container or descriptor missing."));
+        return;
+      }
+
+      const hostId = `yt-player-${build.id.replace(/[^a-zA-Z0-9_-]/g, "-")}-${session.id}`;
+      const host = SlideUtils.createElement("div", {
+        className: "video-player",
+        id: hostId,
+      });
+      container.appendChild(host);
+
+      let destroyed = false;
+      let settled = false;
+
+      const finish = (adapter) => {
+        if (settled) return;
+        settled = true;
+        resolve(adapter);
+      };
+
+      const fail = (error) => {
+        if (settled) return;
+        settled = true;
+        host.remove();
+        reject(error);
+      };
+
+      if (trailer.kind === "local") {
+        const video = SlideUtils.createElement("video", {
+          className: "local-trailer",
+          src: trailer.url,
+          muted: "",
+          playsinline: "",
+          preload: "metadata",
+          disablepictureinpicture: "",
+          tabIndex: "-1",
+        });
+        video.muted = true;
+
+        const adapter = {
+          isLocal: true,
+          element: video,
+          playVideo() {
+            if (destroyed) return;
+            const started = video.play();
+            if (started && typeof started.catch === "function") {
+              started.catch(() => video.dispatchEvent(new Event("error")));
+            }
+          },
+          pauseVideo() {
+            try {
+              video.pause();
+            } catch (error) {
+
+            }
+          },
+          seekTo(seconds) {
+            try {
+              video.currentTime = seconds || 0;
+            } catch (error) {
+
+            }
+          },
+          mute() {
+            video.muted = true;
+          },
+          unMute() {
+            video.muted = false;
+          },
+          setVolume(percent) {
+            video.volume = Math.max(0, Math.min(1, (percent || 0) / 100));
+          },
+          destroy() {
+            if (destroyed) return;
+            destroyed = true;
+            try {
+              video.pause();
+            } catch (error) {
+
+            }
+            video.removeAttribute("src");
+            try {
+              video.load();
+            } catch (error) {
+
+            }
+            host.remove();
+          },
+        };
+
+        video.addEventListener("playing", () =>
+          SlideshowManager.onTrailerPlaying(build, adapter),
+        );
+        video.addEventListener("ended", () =>
+          SlideshowManager.onTrailerEnded(build, adapter),
+        );
+        video.addEventListener("pause", () =>
+          SlideshowManager.onTrailerPaused(build, adapter),
+        );
+        video.addEventListener("error", () =>
+          SlideshowManager.onPlayerError(build, adapter),
+        );
+
+        host.appendChild(video);
+        finish(adapter);
+        return;
+      }
+
+      loadYouTubeAPI()
+        .then((YT) => {
+          if (!YT) {
+            fail(new Error("YouTube API unavailable."));
+            return;
+          }
+          if (destroyed) {
+            host.remove();
+            return;
+          }
+
+          let ytPlayer = null;
+          const adapter = {
+            isLocal: false,
+            playVideo() {
+              ytPlayer?.playVideo?.();
+            },
+            pauseVideo() {
+              try {
+                ytPlayer?.pauseVideo?.();
+              } catch (error) {
+
+              }
+            },
+            seekTo(seconds) {
+              try {
+                ytPlayer?.seekTo?.(seconds || 0, true);
+              } catch (error) {
+
+              }
+            },
+            mute() {
+              try {
+                ytPlayer?.mute?.();
+              } catch (error) {
+
+              }
+            },
+            unMute() {
+              try {
+                ytPlayer?.unMute?.();
+              } catch (error) {
+
+              }
+            },
+            setVolume(percent) {
+              try {
+                ytPlayer?.setVolume?.(percent || 0);
+              } catch (error) {
+
+              }
+            },
+            destroy() {
+              if (destroyed) return;
+              destroyed = true;
+              try {
+                ytPlayer?.stopVideo?.();
+              } catch (error) {
+
+              }
+              try {
+                ytPlayer?.destroy?.();
+              } catch (error) {
+
+              }
+              document.getElementById(hostId)?.remove();
+            },
+          };
+
+          try {
+            ytPlayer = new YT.Player(hostId, {
+              videoId: trailer.videoId,
               playerVars: {
                 autoplay: 0,
                 controls: 0,
@@ -2943,39 +3293,83 @@ const SlideCreator = {
                 modestbranding: 1,
                 rel: 0,
                 showinfo: 0,
-                start: startTime,
+                start: trailer.startAt || 0,
               },
               events: {
-                onStateChange: (e) => {
-                  if (e.data === YT.PlayerState.PLAYING) hideTrailerCaptions(e.target);
-                  SlideshowManager.onPlayerStateChange(
-                    e,
-                    itemId,
-                    trailerContainer,
-                  );
+                onReady: (event) => {
+                  if (destroyed) return;
+                  event.target.mute();
+                  hideTrailerCaptions(event.target);
+                  finish(adapter);
                 },
-                onReady: (e) => {
-                  e.target.mute();
-                  hideTrailerCaptions(e.target);
-                },
+                onStateChange: (event) => {
+                  if (destroyed) return;
+                  const YTRef = window.YT;
+                  if (!YTRef || !YTRef.PlayerState) return;
 
-                onError: (e) =>
-                  SlideshowManager.onPlayerError(e, itemId, trailerContainer),
+                  if (event.data === YTRef.PlayerState.PLAYING) {
+                    hideTrailerCaptions(event.target);
+                    SlideshowManager.onTrailerPlaying(build, adapter);
+                  } else if (event.data === YTRef.PlayerState.ENDED) {
+                    SlideshowManager.onTrailerEnded(build, adapter);
+                  } else if (event.data === YTRef.PlayerState.PAUSED) {
+                    SlideshowManager.onTrailerPaused(build, adapter);
+                  }
+                },
+                onError: () => SlideshowManager.onPlayerError(build, adapter),
               },
-            },
-          );
-        });
-      }
-
-      return slide;
-    } catch (error) {
-      console.error("Error creating slide for item:", error, itemId);
-      return null;
-    }
+            });
+          } catch (error) {
+            fail(error);
+          }
+        })
+        .catch(fail);
+    });
   },
 };
 
 const SlideshowManager = {
+
+  hoverBound: new WeakSet(),
+  touchBound: new WeakSet(),
+
+  isProgressAllowed() {
+    return (
+      STATE.slideshow.totalItems > 0 &&
+      !STATE.slideshow.isPaused &&
+      !STATE.slideshow.hoverHeld &&
+      STATE.slideshow.trailer.status === "idle" &&
+      !SettingsPanel.isOpen &&
+      !document.hidden &&
+      isHomeVisible()
+    );
+  },
+
+  canAutoAdvance() {
+    return (
+      this.isProgressAllowed() &&
+      Boolean(STATE.slideshow.slideInterval) &&
+      !STATE.slideshow.transition.active
+    );
+  },
+
+  pauseAutoAdvance({ reset = false } = {}) {
+    if (!STATE.slideshow.slideInterval) return;
+    if (reset) STATE.slideshow.slideInterval.stop();
+    else STATE.slideshow.slideInterval.pause();
+    this.setProgressRunning(false);
+  },
+
+  syncAutoAdvance() {
+    if (!STATE.slideshow.slideInterval) return;
+    if (this.canAutoAdvance()) {
+      STATE.slideshow.slideInterval.resume();
+      this.setProgressRunning(true);
+    } else {
+      STATE.slideshow.slideInterval.pause();
+      this.setProgressRunning(false);
+    }
+  },
 
   createPaginationDots() {
     const container = SlideUtils.getOrCreateSlidesContainer();
@@ -3025,7 +3419,7 @@ const SlideshowManager = {
     });
   },
 
-  restartProgress(slide) {
+  resetProgress(slide) {
     if (!isMarqueeLayout()) return;
 
     const bar = slide?.querySelector(".spec-progress");
@@ -3034,16 +3428,6 @@ const SlideshowManager = {
     bar.style.transition = "none";
     bar.style.width = "0%";
     void bar.offsetWidth;
-
-    const running =
-      !STATE.slideshow.isPaused &&
-      !STATE.slideshow.hoverHeld &&
-      !STATE.slideshow.isVideoPlaying;
-
-    if (!running) return;
-
-    bar.style.transition = `width ${CONFIG.shuffleInterval}ms linear`;
-    bar.style.width = "100%";
   },
 
   setProgressRunning(running) {
@@ -3053,20 +3437,15 @@ const SlideshowManager = {
     if (!bar) return;
 
     if (!running) {
-
       const current = getComputedStyle(bar).width;
       bar.style.transition = "none";
       bar.style.width = current;
       return;
     }
 
-    const container = bar.parentElement;
-    if (!container) return;
-    const done = bar.getBoundingClientRect().width;
-    const total = container.getBoundingClientRect().width || 1;
     const remaining = Math.max(
       0,
-      CONFIG.shuffleInterval * (1 - done / total),
+      STATE.slideshow.slideInterval?.remaining ?? CONFIG.shuffleInterval,
     );
     bar.style.transition = `width ${remaining}ms linear`;
     bar.style.width = "100%";
@@ -3145,58 +3524,248 @@ const SlideshowManager = {
         ? "volume_off"
         : "volume_up";
 
-    const currentId =
-      STATE.slideshow.itemIds[STATE.slideshow.currentSlideIndex];
-    const player = STATE.slideshow.players[currentId];
-
+    const player = STATE.slideshow.trailer.current?.player;
     if (player && typeof player.setVolume === "function") {
       if (STATE.slideshow.isMuted) {
-        player.mute();
+        player.mute?.();
       } else {
-        player.unMute();
-        player.setVolume(50);
+        player.unMute?.();
+        player.setVolume(CONFIG.trailerVolume);
       }
     }
   },
 
+  beginTransition(index) {
+    const transition = STATE.slideshow.transition;
+    if (transition.active) return null;
+
+    transition.token++;
+    transition.owner = transition.token;
+    transition.active = true;
+    transition.targetIndex = index;
+    clearTimeout(transition.watchdogId);
+    clearTimeout(transition.endTimerId);
+    transition.watchdogId = null;
+    transition.endTimerId = null;
+    transition.watchdogResolve = null;
+    return transition.token;
+  },
+
+  transitionOwns(token) {
+    const transition = STATE.slideshow.transition;
+    return transition.active && transition.owner === token;
+  },
+
+  settleTransition(reason) {
+    const transition = STATE.slideshow.transition;
+    const resolve = transition.watchdogResolve;
+    clearTimeout(transition.watchdogId);
+    transition.watchdogId = null;
+    transition.watchdogResolve = null;
+    if (resolve) resolve(reason);
+  },
+
+  waitTransition(token, ms) {
+    return new Promise((resolve) => {
+      const transition = STATE.slideshow.transition;
+      if (!transition.active || transition.owner !== token) {
+        resolve("CANCELED");
+        return;
+      }
+
+      let settled = false;
+      const settle = (reason) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(transition.watchdogId);
+        transition.watchdogId = null;
+        transition.watchdogResolve = null;
+        resolve(reason);
+      };
+
+      transition.watchdogResolve = settle;
+      transition.watchdogId = setTimeout(() => settle("WATCHDOG"), ms);
+    });
+  },
+
+  failTransition(token) {
+    const transition = STATE.slideshow.transition;
+    if (!transition.active || transition.owner !== token) return false;
+
+    transition.token++;
+    transition.active = false;
+    clearTimeout(transition.endTimerId);
+    transition.endTimerId = null;
+    this.settleTransition("CANCELED");
+    return true;
+  },
+
+  finishTransition(token) {
+    const transition = STATE.slideshow.transition;
+    if (!transition.active || transition.owner !== token) return false;
+
+    transition.active = false;
+    clearTimeout(transition.endTimerId);
+    transition.endTimerId = null;
+    this.settleTransition("FINISHED");
+    return true;
+  },
+
+  cancelTransition() {
+    const transition = STATE.slideshow.transition;
+    transition.token++;
+    transition.active = false;
+    clearTimeout(transition.endTimerId);
+    transition.endTimerId = null;
+    this.settleTransition("CANCELED");
+  },
+
+  clearTransitionWatchdog(token) {
+    const transition = STATE.slideshow.transition;
+    if (!transition.active || transition.owner !== token) return;
+    clearTimeout(transition.watchdogId);
+    transition.watchdogId = null;
+    transition.watchdogResolve = null;
+  },
+
+  scheduleTransitionEnd(token, ms, callback) {
+    const transition = STATE.slideshow.transition;
+    clearTimeout(transition.endTimerId);
+    transition.endTimerId = setTimeout(() => {
+      transition.endTimerId = null;
+      if (!this.transitionOwns(token)) return;
+      callback();
+    }, ms);
+  },
+
   async updateCurrentSlide(index) {
-    if (STATE.slideshow.isTransitioning) return;
+    const totalItems = STATE.slideshow.totalItems;
+    const container = document.getElementById("slides-container");
 
-    if (STATE.slideshow.slideInterval) STATE.slideshow.slideInterval.stop();
-    this.clearSlideTimers();
+    if (!totalItems) {
+      if (container) container.style.display = "none";
+      this.pauseAutoAdvance({ reset: true });
+      return;
+    }
 
-    STATE.slideshow.isTransitioning = true;
-    const container = SlideUtils.getOrCreateSlidesContainer();
-    index = Math.max(0, Math.min(index, STATE.slideshow.totalItems - 1));
-    const currentItemId = STATE.slideshow.itemIds[index];
+    const parsed = Number(index);
+    const normalized = Number.isFinite(parsed)
+      ? Math.max(0, Math.min(Math.trunc(parsed), totalItems - 1))
+      : 0;
 
-    this.resetTrailerState(currentItemId);
-
-    let currentSlide = document.querySelector(
-      `.slide[data-item-id="${currentItemId}"]`,
-    );
-    if (!currentSlide)
-      currentSlide = await SlideCreator.createSlideForItemId(currentItemId);
-
-    if (!currentSlide) {
-      console.warn(`Slideshow: could not build slide for ${currentItemId}.`);
-      STATE.slideshow.isTransitioning = false;
-      STATE.slideshow.currentSlideIndex = index;
-      if (!STATE.slideshow.isPaused && STATE.slideshow.slideInterval) {
-        STATE.slideshow.slideInterval.restart();
+    const itemId = STATE.slideshow.itemIds[normalized];
+    if (!itemId) {
+      const failedToken = this.beginTransition(normalized);
+      if (failedToken !== null) {
+        this.failTransition(failedToken);
+        this.syncAutoAdvance();
       }
       return;
     }
 
-    const prevVisible = container.querySelector(".slide.active");
-    if (prevVisible) prevVisible.classList.remove("active");
+    const token = this.beginTransition(normalized);
+    if (token === null) return;
 
-    currentSlide.classList.add("active");
+    this.stopTrailer(null, { sync: false });
+    this.pauseAutoAdvance({ reset: true });
+
+    const generation = STATE.slideshow.dataGeneration;
+    const epoch = STATE.slideshow.visibilityEpoch;
+    let build = null;
+    let previousSlide = null;
+    let activeContainer = null;
+
+    try {
+      build = SlideCreator.ensureSlide(itemId, { generation, epoch });
+      const outcome = await Promise.race([
+        build.promise,
+        this.waitTransition(token, CONFIG.transitionWatchdogMs),
+      ]);
+
+      if (outcome === "CANCELED" || outcome === "FINISHED") return;
+
+      if (outcome === "WATCHDOG") {
+        SlideCreator.cancelBuild(build);
+        if (this.failTransition(token)) {
+          STATE.slideshow.currentSlideIndex = normalized;
+          this.persistSessionIndex(normalized);
+          console.warn(
+            `Slideshow: building slide for ${itemId} timed out; moving on.`,
+          );
+          this.syncAutoAdvance();
+        }
+        return;
+      }
+
+      if (!outcome) {
+        SlideCreator.cancelBuild(build);
+        if (this.failTransition(token)) {
+          STATE.slideshow.currentSlideIndex = normalized;
+          this.persistSessionIndex(normalized);
+          this.syncAutoAdvance();
+        }
+        return;
+      }
+
+      this.clearTransitionWatchdog(token);
+      build = outcome;
+
+      if (!this.transitionOwns(token) || !SlideCreator.isCurrentBuild(build)) {
+        if (this.failTransition(token)) this.syncAutoAdvance();
+        return;
+      }
+
+      activeContainer = SlideUtils.getOrCreateSlidesContainer();
+      previousSlide = this.activateSlide(build, normalized, activeContainer);
+
+      this.scheduleTransitionEnd(token, CONFIG.fadeTransitionDuration, () => {
+        let scheduled = false;
+        let owned = false;
+
+        try {
+          this.positionDots(build.slide, activeContainer);
+          this.watchContentHeight(activeContainer);
+
+          if (previousSlide && CONFIG.slideAnimationEnabled) {
+            previousSlide.querySelector(".backdrop")?.classList.remove("animate");
+            previousSlide.querySelector(".logo")?.classList.remove("animate");
+          }
+
+          scheduled = this.scheduleTrailerStart(normalized, itemId, build);
+        } catch (error) {
+          console.error("Slideshow: transition finish failed:", error);
+          this.stopTrailer(null, { sync: false });
+          scheduled = false;
+        } finally {
+          owned = this.finishTransition(token);
+        }
+
+        if (owned && !scheduled) this.syncAutoAdvance();
+      });
+    } catch (error) {
+      if (build) SlideCreator.cancelBuild(build);
+      if (this.failTransition(token)) {
+        STATE.slideshow.currentSlideIndex = normalized;
+        this.persistSessionIndex(normalized);
+        console.error("Error updating slide:", error);
+        this.syncAutoAdvance();
+      }
+    } finally {
+      this.clearTransitionWatchdog(token);
+    }
+  },
+
+  activateSlide(build, index, container) {
+    const previousSlide = container.querySelector(".slide.active");
+    previousSlide?.classList.remove("active");
+
+    build.slide.classList.add("active");
+
     if (!STATE.slideshow.firstSlideShown) {
       STATE.slideshow.firstSlideShown = true;
       mark("first-slide-visible");
 
-      const firstBackdrop = currentSlide.querySelector(".backdrop");
+      const firstBackdrop = build.slide.querySelector(".backdrop");
       if (firstBackdrop) {
         if (firstBackdrop.complete) mark("first-backdrop-painted");
         else
@@ -3207,185 +3776,301 @@ const SlideshowManager = {
           );
       }
     }
+
     if (CONFIG.slideAnimationEnabled) {
-      currentSlide.querySelector(".backdrop")?.classList.add("animate");
-      currentSlide.querySelector(".logo")?.classList.add("animate");
+      build.slide.querySelector(".backdrop")?.classList.add("animate");
+      build.slide.querySelector(".logo")?.classList.add("animate");
     }
 
+    const itemId = build.itemId;
     STATE.slideshow.currentSlideIndex = index;
     this.persistSessionIndex(index);
 
     if (isPlateLayout()) {
       container.style.setProperty(
         "--plate",
-        currentSlide.style.getPropertyValue("--plate") || CONFIG.plateFallback,
+        build.slide.style.getPropertyValue("--plate") || CONFIG.plateFallback,
       );
       container.style.setProperty(
         "--plate-accent",
-        currentSlide.style.getPropertyValue("--plate-accent") ||
+        build.slide.style.getPropertyValue("--plate-accent") ||
           CONFIG.plateAccentFallback,
       );
     }
 
     this.updateDots();
-    this.positionDots(currentSlide, container);
-    this.restartProgress(currentSlide);
-    PageBackdrop.update(currentItemId);
-    this.preloadAdjacentSlides(index);
+    this.resetProgress(build.slide);
+    PageBackdrop.update(itemId);
+    this.preloadAdjacentSlides(index, {
+      generation: STATE.slideshow.dataGeneration,
+      epoch: STATE.slideshow.visibilityEpoch,
+    });
     this.pruneSlideCache();
 
-    const videoId = STATE.slideshow.slideVideoIds[currentItemId];
-    const canPlayTrailer = CONFIG.enableTrailers && Boolean(videoId);
-
-    if (canPlayTrailer) {
-      STATE.slideshow.trailerStartTimer = setTimeout(() => {
-        this.startTrailer(index, currentItemId, fallbackToTimer);
-      }, CONFIG.trailerStartDelayMs);
-    }
-
-    fallbackToTimer();
-
-    function fallbackToTimer() {
-      if (!STATE.slideshow.isPaused && STATE.slideshow.slideInterval) {
-        STATE.slideshow.slideInterval.start();
-      }
-    }
-
-    const logoImage = currentSlide.querySelector(".logo");
+    const logoImage = build.slide.querySelector(".logo");
     if (logoImage && !logoImage.complete) {
       logoImage.addEventListener(
         "load",
-        () => this.positionDots(currentSlide, container),
+        () => this.positionDots(build.slide, container),
         { once: true },
       );
     }
 
-    setTimeout(() => {
-      STATE.slideshow.isTransitioning = false;
-      this.positionDots(currentSlide, container);
-      this.watchContentHeight(container);
-      if (prevVisible && CONFIG.slideAnimationEnabled) {
-        prevVisible.querySelector(".backdrop")?.classList.remove("animate");
-        prevVisible.querySelector(".logo")?.classList.remove("animate");
-      }
-    }, CONFIG.fadeTransitionDuration);
+    return previousSlide;
   },
 
-  startTrailer(index, itemId, resumeTimer) {
+  isTrailerCurrent(session, player = session?.player) {
+    return Boolean(
+      session &&
+        STATE.slideshow.trailer.current === session &&
+        session.build &&
+        STATE.slideshow.builds[session.build.itemId] === session.build &&
+        (player == null || session.player === player),
+    );
+  },
 
-    if (STATE.slideshow.currentSlideIndex !== index) return;
+  canStartTrailer(build) {
+    return Boolean(
+      CONFIG.enableTrailers &&
+        build?.trailer &&
+        !STATE.slideshow.isPaused &&
+        !STATE.slideshow.hoverHeld &&
+        !SettingsPanel.isOpen &&
+        !document.hidden &&
+        isHomeVisible() &&
+        !STATE.slideshow.transition.active &&
+        (CONFIG.allowTrailersOnTouch || !isTouchLayout()) &&
+        !isDataSaverOn(),
+    );
+  },
 
-    if (STATE.slideshow.isPaused || !VisibilityObserver.wasVisible) {
+  applyTrailerAudio(player) {
+    if (!player) return;
+    if (STATE.slideshow.isMuted) {
+      player.mute?.();
+    } else {
+      player.unMute?.();
+      player.setVolume?.(CONFIG.trailerVolume);
+    }
+  },
 
+  scheduleTrailerStart(index, itemId, build) {
+    if (STATE.slideshow.trailer.current) {
+      this.stopTrailer(null, { sync: false });
+    }
+
+    if (!CONFIG.enableTrailers || !build?.trailer) return false;
+
+    const session = {
+      id: ++STATE.slideshow.trailer.nextId,
+      build,
+      itemId,
+      player: null,
+      canceled: false,
+      startTimerId: null,
+      createWatchdogId: null,
+      playWatchdogId: null,
+    };
+
+    STATE.slideshow.trailer.current = session;
+    STATE.slideshow.trailer.status = "scheduled";
+    session.startTimerId = setTimeout(() => {
+      session.startTimerId = null;
+      this.startTrailer(session, index);
+    }, CONFIG.trailerStartDelayMs);
+
+    return true;
+  },
+
+  async startTrailer(session, index) {
+    if (
+      STATE.slideshow.trailer.current !== session ||
+      session.canceled ||
+      STATE.slideshow.trailer.status !== "scheduled"
+    ) {
       return;
     }
 
-    const player = STATE.slideshow.players[itemId];
-    if (!player || typeof player.playVideo !== "function") {
-      resumeTimer();
+    const build = session.build;
+    const itemId = session.itemId;
+    const valid =
+      STATE.slideshow.currentSlideIndex === index &&
+      STATE.slideshow.itemIds[index] === itemId &&
+      STATE.slideshow.builds[itemId] === build &&
+      SlideCreator.isCurrentBuild(build) &&
+      build.complete &&
+      this.canStartTrailer(build);
+
+    if (!valid) {
+      this.failTrailer(session);
       return;
     }
 
-    try {
-      if (STATE.slideshow.isMuted) {
-        player.mute();
-      } else {
-        player.unMute();
-        player.setVolume(CONFIG.trailerVolume);
+    STATE.slideshow.trailer.status = "creating";
+    this.pauseAutoAdvance({ reset: true });
+    this.resetProgress(build.slide);
+
+    session.createWatchdogId = setTimeout(() => {
+      session.createWatchdogId = null;
+      if (this.isTrailerCurrent(session) && !session.canceled) {
+        console.warn(
+          `Trailer for ${itemId} did not create its player within ${CONFIG.trailerCreateTimeoutMs}ms; resuming slideshow.`,
+        );
+        this.failTrailer(session);
       }
-      player.seekTo(0);
-      player.playVideo();
+    }, CONFIG.trailerCreateTimeoutMs);
+
+    let player = null;
+    try {
+      player = await SlideCreator.createTrailerPlayer(build, session);
     } catch (error) {
-      console.warn("Trailer failed to start:", error);
-      resumeTimer();
+      console.warn(`Trailer for ${itemId} failed to start:`, error);
+      clearTimeout(session.createWatchdogId);
+      session.createWatchdogId = null;
+      this.failTrailer(session);
       return;
     }
 
-    clearTimeout(STATE.slideshow.trailerWatchdog);
-    STATE.slideshow.trailerWatchdog = setTimeout(() => {
+    clearTimeout(session.createWatchdogId);
+    session.createWatchdogId = null;
+
+    if (
+      STATE.slideshow.trailer.current !== session ||
+      session.canceled ||
+      STATE.slideshow.trailer.status !== "creating" ||
+      !SlideCreator.isCurrentBuild(build)
+    ) {
+      try {
+        player?.destroy?.();
+      } catch (error) {
+
+      }
+      SlideCreator.clearTrailerHosts(build);
+      return;
+    }
+
+    session.player = player;
+    this.applyTrailerAudio(player);
+
+    session.playWatchdogId = setTimeout(() => {
+      session.playWatchdogId = null;
       if (
-        STATE.slideshow.currentSlideIndex === index &&
-        !STATE.slideshow.isVideoPlaying
+        this.isTrailerCurrent(session, player) &&
+        STATE.slideshow.trailer.status === "creating"
       ) {
         console.warn(
           `Trailer for ${itemId} did not start within ${CONFIG.trailerPlaybackWatchdogMs}ms; resuming slideshow.`,
         );
-        resumeTimer();
+        this.failTrailer(session);
       }
     }, CONFIG.trailerPlaybackWatchdogMs);
-  },
 
-  clearSlideTimers() {
-    clearTimeout(STATE.slideshow.trailerStartTimer);
-    clearTimeout(STATE.slideshow.trailerWatchdog);
-    STATE.slideshow.trailerStartTimer = null;
-    STATE.slideshow.trailerWatchdog = null;
-  },
-
-  resetTrailerState(keepItemId) {
-    STATE.slideshow.isVideoPlaying = false;
-
-    if (keepItemId) {
-      const incoming = document.querySelector(
-        `.slide[data-item-id="${keepItemId}"]`,
-      );
-      incoming?.querySelector(".video-container")?.classList.remove("active");
-      incoming?.querySelector(".backdrop")?.classList.remove("with-video");
-      incoming
-        ?.querySelector(".plot-container")
-        ?.classList.remove("with-video");
+    try {
+      player.playVideo();
+    } catch (error) {
+      console.warn(`Trailer for ${itemId} failed to play:`, error);
+      this.failTrailer(session);
     }
+  },
 
-    Object.keys(STATE.slideshow.players).forEach((itemId) => {
-      if (itemId === keepItemId) return;
-      const player = STATE.slideshow.players[itemId];
+  failTrailer(session) {
+    if (!session) return;
+
+    const player = session.player;
+    if (STATE.slideshow.trailer.current !== session) {
       try {
-        if (player && typeof player.pauseVideo === "function") {
-          player.pauseVideo();
-          if (typeof player.seekTo === "function") player.seekTo(0);
-        }
+        player?.destroy?.();
       } catch (error) {
 
       }
-    });
+      return;
+    }
 
-    document.querySelectorAll("#slides-container .slide").forEach((slide) => {
-      if (slide.getAttribute("data-item-id") === keepItemId) return;
-      slide.querySelector(".video-container")?.classList.remove("active");
-      slide.querySelector(".backdrop")?.classList.remove("with-video");
-      slide.querySelector(".plot-container")?.classList.remove("with-video");
-    });
+    session.canceled = true;
+    clearTimeout(session.startTimerId);
+    clearTimeout(session.createWatchdogId);
+    clearTimeout(session.playWatchdogId);
+    session.startTimerId = null;
+    session.createWatchdogId = null;
+    session.playWatchdogId = null;
+
+    STATE.slideshow.trailer.current = null;
+    STATE.slideshow.trailer.status = "idle";
+
+    try {
+      player?.destroy?.();
+    } catch (error) {
+
+    }
+
+    this.setTrailerVisible(session.build, false);
+    SlideCreator.clearTrailerHosts(session.build);
+    this.syncAutoAdvance();
   },
 
-  async preloadAdjacentSlides(currentIndex) {
+  stopTrailer(itemId = null, { sync = true } = {}) {
+    const session = STATE.slideshow.trailer.current;
+
+    if (!session) {
+      if (sync) this.syncAutoAdvance();
+      return;
+    }
+
+    if (itemId !== null && session.itemId !== itemId) return;
+
+    const player = session.player;
+    session.canceled = true;
+    clearTimeout(session.startTimerId);
+    clearTimeout(session.createWatchdogId);
+    clearTimeout(session.playWatchdogId);
+    session.startTimerId = null;
+    session.createWatchdogId = null;
+    session.playWatchdogId = null;
+
+    STATE.slideshow.trailer.current = null;
+    STATE.slideshow.trailer.status = "idle";
+
+    try {
+      player?.destroy?.();
+    } catch (error) {
+
+    }
+
+    this.setTrailerVisible(session.build, false);
+    SlideCreator.clearTrailerHosts(session.build);
+
+    if (sync) this.syncAutoAdvance();
+  },
+
+  preloadAdjacentSlides(currentIndex, guard = {}) {
     const totalItems = STATE.slideshow.totalItems;
     if (!totalItems) return;
 
-    const preloadCount = CONFIG.preloadCount;
-
     const nextIndex = (currentIndex + 1) % totalItems;
-    const itemId = STATE.slideshow.itemIds[nextIndex];
+    const nextId = STATE.slideshow.itemIds[nextIndex];
+    if (nextId) SlideCreator.ensureSlide(nextId, guard);
 
-    await SlideCreator.createSlideForItemId(itemId);
-
-    if (preloadCount > 1) {
+    if (CONFIG.preloadCount > 1) {
       const prevIndex = (currentIndex - 1 + totalItems) % totalItems;
-      const prevItemId = STATE.slideshow.itemIds[prevIndex];
-
-      SlideCreator.createSlideForItemId(prevItemId);
+      const prevId = STATE.slideshow.itemIds[prevIndex];
+      if (prevId) SlideCreator.ensureSlide(prevId, guard);
     }
   },
 
   nextSlide() {
-    const currentIndex = STATE.slideshow.currentSlideIndex;
     const totalItems = STATE.slideshow.totalItems;
+    if (!totalItems) return;
+
+    const currentIndex = STATE.slideshow.currentSlideIndex;
     const nextIndex = (currentIndex + 1) % totalItems;
     this.updateCurrentSlide(nextIndex);
   },
 
   prevSlide() {
-    const currentIndex = STATE.slideshow.currentSlideIndex;
     const totalItems = STATE.slideshow.totalItems;
+    if (!totalItems) return;
+
+    const currentIndex = STATE.slideshow.currentSlideIndex;
 
     const prevIndex = (currentIndex - 1 + totalItems) % totalItems;
 
@@ -3396,10 +4081,18 @@ const SlideshowManager = {
     const currentIndex = STATE.slideshow.currentSlideIndex;
     const totalItems = STATE.slideshow.totalItems;
     const keepRange = 2;
+    const currentItemId = STATE.slideshow.itemIds[currentIndex];
+    const protectedBuild = STATE.slideshow.trailer.current?.build || null;
 
-    Object.keys(STATE.slideshow.createdSlides).forEach((itemId) => {
-      const index = STATE.slideshow.itemIds.indexOf(itemId);
-      if (index === -1) return;
+    Object.values({ ...STATE.slideshow.builds }).forEach((build) => {
+      if (build.itemId === currentItemId) return;
+      if (build === protectedBuild) return;
+
+      const index = STATE.slideshow.itemIds.indexOf(build.itemId);
+      if (index === -1) {
+        SlideCreator.discardBuild(build);
+        return;
+      }
 
       const linear = Math.abs(index - currentIndex);
       const distance = totalItems
@@ -3407,24 +4100,7 @@ const SlideshowManager = {
         : linear;
 
       if (distance > keepRange) {
-        if (STATE.slideshow.players[itemId]) {
-          try {
-            if (typeof STATE.slideshow.players[itemId].destroy === "function") {
-              STATE.slideshow.players[itemId].destroy();
-            }
-          } catch (e) {
-            console.warn("Error destroying player:", e);
-          }
-          delete STATE.slideshow.players[itemId];
-        }
-
-        const slide = document.querySelector(
-          `.slide[data-item-id="${itemId}"]`,
-        );
-        if (slide) slide.remove();
-
-        delete STATE.slideshow.createdSlides[itemId];
-        delete STATE.slideshow.slideVideoIds[itemId];
+        SlideCreator.discardBuild(build);
       }
     });
   },
@@ -3438,17 +4114,8 @@ const SlideshowManager = {
       .getElementById("slides-container")
       ?.classList.toggle("is-paused", paused);
 
-    const currentId =
-      STATE.slideshow.itemIds[STATE.slideshow.currentSlideIndex];
-    const player = STATE.slideshow.players[currentId];
-
-    if (paused) {
-      STATE.slideshow.slideInterval?.pause();
-      this.clearSlideTimers();
-    } else {
-      STATE.slideshow.slideInterval?.resume();
-    }
-    this.setProgressRunning(!paused);
+    this.stopTrailer(null, { sync: false });
+    this.syncAutoAdvance();
 
     const pauseButton = document.querySelector(".pause-button");
     if (pauseButton) {
@@ -3461,14 +4128,6 @@ const SlideshowManager = {
       }"></i>`;
       pauseButton.setAttribute("aria-label", label);
       pauseButton.setAttribute("title", label);
-    }
-
-    if (paused) {
-      if (player && typeof player.pauseVideo === "function") {
-        player.pauseVideo();
-      }
-    } else if (player && typeof player.playVideo === "function") {
-      player.playVideo();
     }
   },
 
@@ -3549,35 +4208,35 @@ const SlideshowManager = {
     if (!CONFIG.pauseOnHover) return;
 
     const container = SlideUtils.getOrCreateSlidesContainer();
+    if (this.hoverBound.has(container)) return;
+    this.hoverBound.add(container);
+
+    const releaseTrailer = () => {
+      const status = STATE.slideshow.trailer.status;
+      if (status === "creating" || status === "playing") {
+        this.stopTrailer(null, { sync: false });
+      }
+      this.syncAutoAdvance();
+    };
 
     container.addEventListener("pointerenter", (event) => {
       if (event.pointerType === "touch") return;
       STATE.slideshow.hoverHeld = true;
-
-      STATE.slideshow.slideInterval?.pause();
-      this.clearSlideTimers();
-      this.setProgressRunning(false);
+      releaseTrailer();
     });
 
     container.addEventListener("pointerleave", (event) => {
       if (event.pointerType === "touch") return;
       if (!STATE.slideshow.hoverHeld) return;
       STATE.slideshow.hoverHeld = false;
-
-      if (
-        !STATE.slideshow.isPaused &&
-        !STATE.slideshow.isVideoPlaying &&
-        VisibilityObserver.wasVisible
-      ) {
-        STATE.slideshow.slideInterval?.resume();
-
-        this.setProgressRunning(true);
-      }
+      this.syncAutoAdvance();
     });
   },
 
   initTouchEvents() {
     const container = SlideUtils.getOrCreateSlidesContainer();
+    if (this.touchBound.has(container)) return;
+    this.touchBound.add(container);
     let touchStartX = 0;
     let touchEndX = 0;
 
@@ -3614,25 +4273,32 @@ const SlideshowManager = {
   },
 
   initKeyboardEvents() {
-    const container = SlideUtils.getOrCreateSlidesContainer();
-
-    container.setAttribute("tabindex", "-1");
-    container.addEventListener("mousedown", () => {
+    document.addEventListener("mousedown", (event) => {
+      const container = document.getElementById("slides-container");
+      if (!container || !container.contains(event.target)) return;
       container.focus({ preventScroll: true });
     });
 
     document.addEventListener("focusin", (event) => {
-      STATE.slideshow.containerFocused = container.contains(event.target);
+      const container = document.getElementById("slides-container");
+      STATE.slideshow.containerFocused = Boolean(
+        container && container.contains(event.target),
+      );
     });
+
     document.addEventListener("focusout", (event) => {
-      if (!container.contains(event.relatedTarget)) {
+      const container = document.getElementById("slides-container");
+      if (!container || !container.contains(event.relatedTarget)) {
         STATE.slideshow.containerFocused = false;
       }
     });
 
     document.addEventListener("keydown", (event) => {
       if (!STATE.slideshow.containerFocused) return;
-      if (!VisibilityObserver.wasVisible) return;
+      if (!isHomeVisible()) return;
+
+      const container = document.getElementById("slides-container");
+      if (!container) return;
 
       const active = document.activeElement;
       if (
@@ -3686,133 +4352,113 @@ const SlideshowManager = {
     });
   },
 
-  setTrailerVisible(itemId, trailerContainer, on) {
-    const slide = document.querySelector(`.slide[data-item-id="${itemId}"]`);
-    trailerContainer?.classList.toggle("active", on);
-    slide?.querySelector(".backdrop")?.classList.toggle("with-video", on);
-    slide?.querySelector(".plot-container")?.classList.toggle("with-video", on);
+  setTrailerVisible(build, on) {
+    if (!build) return;
+    build.trailerContainer?.classList.toggle("active", on);
+    build.slide
+      ?.querySelector(".backdrop")
+      ?.classList.toggle("with-video", on);
+    build.slide
+      ?.querySelector(".plot-container")
+      ?.classList.toggle("with-video", on);
   },
 
-  onTrailerPlaying(itemId, trailerContainer) {
+  onTrailerPlaying(build, player) {
+    const session = STATE.slideshow.trailer.current;
 
-    const currentItemId =
-      STATE.slideshow.itemIds[STATE.slideshow.currentSlideIndex];
-    if (itemId !== currentItemId) {
+    if (!session || session.build !== build || session.player !== player) {
       try {
-        STATE.slideshow.players[itemId]?.pauseVideo();
+        player?.pauseVideo?.();
+        player?.destroy?.();
       } catch (error) {
 
       }
-      this.setTrailerVisible(itemId, trailerContainer, false);
       return;
     }
 
-    clearTimeout(STATE.slideshow.trailerWatchdog);
-    STATE.slideshow.trailerWatchdog = null;
+    if (STATE.slideshow.trailer.status === "playing") return;
+    if (STATE.slideshow.trailer.status !== "creating") return;
 
-    STATE.slideshow.isVideoPlaying = true;
-    this.setTrailerVisible(itemId, trailerContainer, true);
-    STATE.slideshow.slideInterval?.stop();
+    clearTimeout(session.playWatchdogId);
+    session.playWatchdogId = null;
+    STATE.slideshow.trailer.status = "playing";
 
-    this.setProgressRunning(false);
+    this.setTrailerVisible(build, true);
+    this.pauseAutoAdvance({ reset: true });
+    this.resetProgress(build.slide);
   },
 
-  onTrailerEnded(itemId, trailerContainer) {
-    STATE.slideshow.isVideoPlaying = false;
-    this.setTrailerVisible(itemId, trailerContainer, false);
-    this.nextSlide();
-  },
-
-  resumeAfterTrailer(itemId) {
-    const currentItemId =
-      STATE.slideshow.itemIds[STATE.slideshow.currentSlideIndex];
-    if (itemId !== currentItemId) return;
-
-    if (
-      STATE.slideshow.isPaused ||
-      STATE.slideshow.hoverHeld ||
-      document.hidden
-    ) {
+  onTrailerEnded(build, player) {
+    const session = STATE.slideshow.trailer.current;
+    if (!session || session.build !== build || session.player !== player) {
       return;
     }
 
-    const timer = STATE.slideshow.slideInterval;
-    if (!timer || timer.timerId || timer.resumeId) return;
-
-    timer.start();
-    this.restartProgress(
-      document.querySelector(`.slide[data-item-id="${itemId}"]`),
-    );
+    this.stopTrailer(build.itemId, { sync: false });
+    if (this.canAutoAdvance()) this.nextSlide();
+    else this.syncAutoAdvance();
   },
 
-  onPlayerStateChange(event, itemId, trailerContainer) {
-    if (!document.querySelector(`.slide[data-item-id="${itemId}"]`)) return;
-
-    const YTRef = window.YT;
-    if (!YTRef || !YTRef.PlayerState) return;
-
-    if (event.data === YTRef.PlayerState.PLAYING) {
-      this.onTrailerPlaying(itemId, trailerContainer);
-    } else if (event.data === YTRef.PlayerState.ENDED) {
-      this.onTrailerEnded(itemId, trailerContainer);
-    } else if (
-      event.data === YTRef.PlayerState.PAUSED ||
-      event.data === YTRef.PlayerState.CUED
-    ) {
-
-      const currentItemId =
-        STATE.slideshow.itemIds[STATE.slideshow.currentSlideIndex];
-      if (itemId !== currentItemId) return;
-
-      STATE.slideshow.isVideoPlaying = false;
-      this.resumeAfterTrailer(itemId);
+  onTrailerPaused(build, player) {
+    const session = STATE.slideshow.trailer.current;
+    if (!session || session.build !== build || session.player !== player) {
+      return;
     }
+
+    this.stopTrailer(build.itemId);
   },
 
-  onPlayerError(event, itemId, trailerContainer) {
-    console.warn(
-      `Trailer for ${itemId} failed with YouTube error ${event?.data}; continuing without it.`,
-    );
+  onPlayerError(build, player) {
+    const session = STATE.slideshow.trailer.current;
+    if (!session || session.build !== build || session.player !== player) {
+      return;
+    }
 
-    const slide = document.querySelector(`.slide[data-item-id="${itemId}"]`);
-    trailerContainer?.classList.remove("active");
-    slide?.querySelector(".backdrop")?.classList.remove("with-video");
-    slide?.querySelector(".plot-container")?.classList.remove("with-video");
-
-    STATE.slideshow.slideVideoIds[itemId] = null;
-
-    const currentItemId =
-      STATE.slideshow.itemIds[STATE.slideshow.currentSlideIndex];
-    if (itemId !== currentItemId) return;
-
-    clearTimeout(STATE.slideshow.trailerWatchdog);
-    STATE.slideshow.trailerWatchdog = null;
-    STATE.slideshow.isVideoPlaying = false;
-
-    this.resumeAfterTrailer(itemId);
+    console.warn(`Trailer for ${build.itemId} failed; continuing without it.`);
+    build.trailer = null;
+    this.stopTrailer(build.itemId);
   },
 
   async loadSlideshowData() {
+    const generation = ++STATE.slideshow.dataGeneration;
+    const guard = () => generation === STATE.slideshow.dataGeneration;
+
+    this.cancelTransition();
+    this.stopTrailer(null, { sync: false });
+    SlideCreator.clearBuilds();
+    STATE.slideshow.slideInterval?.stop();
+    STATE.slideshow.slideInterval = null;
+    this.setProgressRunning(false);
+
+    const existing = document.getElementById("slides-container");
+    if (existing) existing.style.display = "";
+
     try {
       STATE.slideshow.isLoading = true;
 
       mark("items-fetch-start");
 
-      const listed = await ApiUtils.fetchListEntries();
+      const listed = await ApiUtils.fetchListEntries(guard);
+      if (!guard()) return;
+
       let items =
         listed.ids.length || listed.filters.length
-          ? await ApiUtils.fetchListedItems(listed)
-          : await ApiUtils.fetchItemsFromServer();
+          ? await ApiUtils.fetchListedItems(listed, guard)
+          : await ApiUtils.fetchItemsFromServer({ guard });
+
+      if (!guard()) return;
 
       if (!items.length && (listed.ids.length || listed.filters.length)) {
         console.warn(
           "Slideshow: list.txt matched no items; using library items.",
         );
-        items = await ApiUtils.fetchItemsFromServer();
+        items = await ApiUtils.fetchItemsFromServer({ guard });
+        if (!guard()) return;
       }
       mark("items-fetched");
 
       items = this.applySessionOrder(items);
+      if (!guard()) return;
 
       STATE.slideshow.loadedItems = {};
       items.forEach((item) => {
@@ -3827,29 +4473,27 @@ const SlideshowManager = {
         console.warn(
           "Slideshow: no items with a Logo image were returned; nothing to show.",
         );
-        SlideUtils.getOrCreateSlidesContainer().style.display = "none";
+        const container = document.getElementById("slides-container");
+        if (container) container.style.display = "none";
         return;
       }
 
-      this.createPaginationDots();
-
       STATE.slideshow.slideInterval = new SlideTimer(() => {
-        if (
-          !STATE.slideshow.isPaused &&
-          !STATE.slideshow.isVideoPlaying &&
-          VisibilityObserver.wasVisible
-        ) {
-          this.nextSlide();
+        if (!this.canAutoAdvance()) {
+          this.pauseAutoAdvance({ reset: false });
+          return;
         }
+        this.nextSlide();
       }, CONFIG.shuffleInterval);
-      STATE.slideshow.slideInterval.stop();
-      STATE.slideshow.slideInterval = null; // Ensure that updateCurrentSlide doesn't restart the timer
 
-      await this.updateCurrentSlide(STATE.slideshow.resumeIndex || 0);
+      this.createPaginationDots();
+      this.updateCurrentSlide(STATE.slideshow.resumeIndex || 0);
     } catch (error) {
-      console.error("Error loading slideshow data:", error);
+      if (guard()) {
+        console.error("Error loading slideshow data:", error);
+      }
     } finally {
-      STATE.slideshow.isLoading = false;
+      if (guard()) STATE.slideshow.isLoading = false;
     }
   },
 };
@@ -4297,10 +4941,11 @@ const SettingsPanel = {
       ?.classList.add("settings-open");
     this.element.setAttribute("aria-hidden", "false");
 
-    if (!STATE.slideshow.isPaused) {
-      STATE.slideshow.slideInterval?.pause();
-      this.pausedByPanel = true;
+    const status = STATE.slideshow.trailer.status;
+    if (status === "creating" || status === "playing") {
+      SlideshowManager.stopTrailer(null, { sync: false });
     }
+    SlideshowManager.syncAutoAdvance();
 
     this.element.querySelector(".ss-settings-close")?.focus();
     document.addEventListener("pointerdown", this.onOutsidePointer, true);
@@ -4315,12 +4960,23 @@ const SettingsPanel = {
       ?.classList.remove("settings-open");
     this.element.setAttribute("aria-hidden", "true");
 
-    if (this.pausedByPanel) {
-      if (!STATE.slideshow.isPaused) STATE.slideshow.slideInterval?.resume();
-      this.pausedByPanel = false;
-    }
+    SlideshowManager.syncAutoAdvance();
+
     document.removeEventListener("pointerdown", this.onOutsidePointer, true);
     document.querySelector(".ss-settings-toggle")?.focus();
+  },
+
+  forceClose() {
+    this.isOpen = false;
+    this.pausedByPanel = false;
+    if (!this.element) return;
+
+    this.element.classList.remove("is-open");
+    this.element.setAttribute("aria-hidden", "true");
+    document
+      .getElementById("slides-container")
+      ?.classList.remove("settings-open");
+    document.removeEventListener("pointerdown", this.onOutsidePointer, true);
   },
 
   toggle() {
@@ -4338,6 +4994,7 @@ const SettingsPanel = {
 
 const initArrowNavigation = () => {
   const container = SlideUtils.getOrCreateSlidesContainer();
+  if (container.querySelector(".left-arrow")) return;
 
   const leftArrow = SlideUtils.createElement("div", {
     className: "arrow left-arrow",
@@ -4428,8 +5085,6 @@ const slidesInit = async () => {
   try {
     console.log("🌟 Initializing Enhanced Jellyfin Slideshow");
 
-    await SlideshowManager.loadSlideshowData();
-
     LayoutSync.init();
 
     SlideshowManager.initTouchEvents();
@@ -4445,6 +5100,8 @@ const slidesInit = async () => {
       VisibilityObserver.updateVisibility();
     }
 
+    STATE.slideshow.loadPromise = SlideshowManager.loadSlideshowData();
+
     console.log("✅ Enhanced Jellyfin Slideshow initialized successfully");
   } catch (error) {
     console.error("Error initializing slideshow:", error);
@@ -4453,63 +5110,282 @@ const slidesInit = async () => {
 };
 
 const initPageVisibilityHandler = () => {
-  let wasVideoPlayingBeforeHide = false;
-
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      console.log("Tab inactive - pausing slideshow and videos");
-      wasVideoPlayingBeforeHide = STATE.slideshow.isVideoPlaying;
+    const status = STATE.slideshow.trailer.status;
 
-      if (STATE.slideshow.slideInterval) {
-        STATE.slideshow.slideInterval.pause();
+    if (document.hidden) {
+      if (status === "creating" || status === "playing") {
+        SlideshowManager.stopTrailer(null, { sync: false });
       }
-      SlideshowManager.setProgressRunning(false);
-      const currentItemId =
-        STATE.slideshow.itemIds[STATE.slideshow.currentSlideIndex];
-      if (currentItemId && STATE.slideshow.players[currentItemId]) {
-        const player = STATE.slideshow.players[currentItemId];
-        if (typeof player.pauseVideo === "function") {
-          try {
-            player.pauseVideo();
-            STATE.slideshow.isVideoPlaying = false;
-          } catch (e) {
-            console.warn("Error pausing video on tab hide:", e);
-          }
+      SlideshowManager.syncAutoAdvance();
+      return;
+    }
+
+    SlideshowManager.syncAutoAdvance();
+  });
+};
+
+const CONFIG_PAGE_PLUGIN_ID = "08f615ea-2107-4f04-89cc-091035f54448";
+
+const ConfigPage = {
+  initializedPages: new WeakSet(),
+  observeAttached: false,
+  scheduled: false,
+  imageSvgs: null,
+  loaded: false,
+  loadToken: 0,
+  saving: false,
+
+  currentPage() {
+    return document.getElementById("mediaBarConfigurationPage");
+  },
+
+  setSaveEnabled(page, enabled) {
+    const button = page.querySelector("#saveConfig");
+    if (!button) return;
+    button.disabled = !enabled;
+    button.toggleAttribute("disabled", !enabled);
+  },
+
+  init() {
+    const page = this.currentPage();
+    if (!page || this.initializedPages.has(page)) return;
+    this.initializedPages.add(page);
+    this.setupTabs(page);
+    this.bindSave(page);
+    this.setSaveEnabled(page, false);
+    this.load(page);
+  },
+
+  refresh() {
+    const page = this.currentPage();
+    if (!page) return;
+    if (!this.initializedPages.has(page)) {
+      this.init();
+      return;
+    }
+    this.load(page);
+  },
+
+  setupTabs(page) {
+    const tabs = Array.from(page.querySelectorAll(".jellyfin-tab-button"));
+    const contents = Array.from(page.querySelectorAll(".jellyfin-tab-content"));
+
+    tabs.forEach((tab) => {
+      tab.addEventListener("click", () => {
+        tabs.forEach((item) => {
+          item.classList.remove("active");
+          item.style.color = "#ccc";
+          item.style.borderBottom = "2px solid transparent";
+        });
+        tab.classList.add("active");
+        tab.style.color = "var(--primary-accent-color, #fff)";
+        tab.style.borderBottom = "2px solid var(--primary-accent-color, #fff)";
+
+        contents.forEach((content) => {
+          content.classList.remove("active");
+          content.style.display = "none";
+        });
+
+        const active = page.querySelector(`#${tab.dataset.tab}`);
+        if (active) {
+          active.classList.add("active");
+          active.style.display = "block";
         }
+      });
+    });
+  },
+
+  bindSave(page) {
+    const form = page.querySelector("form.mediaBarConfigurationForm");
+    if (form) {
+      form.addEventListener("submit", (event) => event.preventDefault());
+    }
+
+    const button = page.querySelector("#saveConfig");
+    if (button) {
+      button.addEventListener("click", (event) => this.save(event));
+    }
+  },
+
+  read(page, id) {
+    return page.querySelector(`[data-id=${id}]`);
+  },
+
+  async load(page) {
+    const token = ++this.loadToken;
+    this.imageSvgs = null;
+    this.loaded = false;
+    this.setSaveEnabled(page, false);
+
+    if (
+      !window.ApiClient ||
+      typeof window.ApiClient.getPluginConfiguration !== "function"
+    ) {
+      return;
+    }
+
+    window.Dashboard?.showLoadingMsg?.();
+
+    try {
+      const config = await window.ApiClient.getPluginConfiguration(
+        CONFIG_PAGE_PLUGIN_ID,
+      );
+      if (token !== this.loadToken || this.currentPage() !== page) return;
+
+      const setValue = (id, value) => {
+        const input = this.read(page, id);
+        if (input) input.value = value;
+      };
+      const setChecked = (id, value) => {
+        const input = this.read(page, id);
+        if (input) input.checked = Boolean(value);
+      };
+
+      setValue("enabledSelect", config.Enabled);
+      setChecked("chkUseAvatarsFile", config.UseAvatarsFile);
+      setChecked("chkAllowUnpinnedRefs", config.AllowUnpinnedRefs);
+      setValue("txtAvatarsPlaylist", config.AvatarsPlaylist);
+      setValue("txtVersionString", config.VersionString);
+
+      const web = config.WebConfig || {};
+      setValue("numShuffleInterval", web.ShuffleInterval);
+      setValue("numRetryInterval", web.RetryInterval);
+      setValue("numMinSwipeDistance", web.MinSwipeDistance);
+      setValue("numLoadingCheckInterval", web.LoadingCheckInterval);
+      setValue("numMaxPlotLength", web.MaxPlotLength);
+      setValue("numMaxMovies", web.MaxMovies);
+      setValue("numMaxTvShows", web.MaxTvShows);
+      setValue("numMaxItems", web.MaxItems);
+      setValue("numPreloadCount", web.PreloadCount);
+      setValue("numFadeTransitionDuration", web.FadeTransitionDuration);
+      setChecked("chkSlideAnimationEnabled", web.SlideAnimationEnabled);
+      setChecked("chkEnableTrailers", web.EnableTrailers);
+      setChecked("chkSyncPageBackdrop", web.SyncPageBackdrop);
+
+      this.imageSvgs = web.ImageSvgs || {};
+      this.loaded = true;
+      this.setSaveEnabled(page, true);
+    } catch (error) {
+      if (token === this.loadToken) {
+        this.loaded = false;
+        this.setSaveEnabled(page, false);
+        console.error("MediaBar: failed to load configuration:", error);
       }
-    } else {
-      console.log("Tab active - resuming slideshow");
-      if (!STATE.slideshow.isPaused && VisibilityObserver.wasVisible) {
-        const currentItemId =
-          STATE.slideshow.itemIds[STATE.slideshow.currentSlideIndex];
-        if (
-          wasVideoPlayingBeforeHide &&
-          currentItemId &&
-          STATE.slideshow.players[currentItemId]
-        ) {
-          const player = STATE.slideshow.players[currentItemId];
-          if (typeof player.playVideo === "function") {
-            try {
-              player.playVideo();
-              STATE.slideshow.isVideoPlaying = true;
-            } catch (e) {
-              console.warn("Error resuming video on tab show:", e);
-              if (STATE.slideshow.slideInterval) {
-                STATE.slideshow.slideInterval.resume();
-              }
-              SlideshowManager.setProgressRunning(true);
-            }
-          }
-        } else {
-          if (STATE.slideshow.slideInterval) {
-            STATE.slideshow.slideInterval.resume();
-          }
-          SlideshowManager.setProgressRunning(true);
-        }
-        wasVideoPlayingBeforeHide = false;
+    } finally {
+      if (token === this.loadToken) {
+        window.Dashboard?.hideLoadingMsg?.();
       }
     }
-  });
+  },
+
+  save(event) {
+    event.preventDefault();
+    const page = this.currentPage();
+    if (!page || !window.ApiClient) return;
+    if (!this.loaded || this.saving) return;
+
+    this.saving = true;
+    this.setSaveEnabled(page, false);
+    window.Dashboard?.showLoadingMsg?.();
+
+    const value = (id) => {
+      const input = this.read(page, id);
+      return input ? input.value : "";
+    };
+    const checked = (id) => {
+      const input = this.read(page, id);
+      return Boolean(input && input.checked);
+    };
+
+    const config = {
+      Enabled: value("enabledSelect"),
+      UseAvatarsFile: checked("chkUseAvatarsFile"),
+      AllowUnpinnedRefs: checked("chkAllowUnpinnedRefs"),
+      AvatarsPlaylist: value("txtAvatarsPlaylist"),
+      VersionString: value("txtVersionString"),
+      WebConfig: {
+        ImageSvgs: this.imageSvgs || {},
+        ShuffleInterval: parseInt(value("numShuffleInterval"), 10),
+        RetryInterval: parseInt(value("numRetryInterval"), 10),
+        MinSwipeDistance: parseInt(value("numMinSwipeDistance"), 10),
+        LoadingCheckInterval: parseInt(value("numLoadingCheckInterval"), 10),
+        MaxPlotLength: parseInt(value("numMaxPlotLength"), 10),
+        MaxMovies: parseInt(value("numMaxMovies"), 10),
+        MaxTvShows: parseInt(value("numMaxTvShows"), 10),
+        MaxItems: parseInt(value("numMaxItems"), 10),
+        PreloadCount: parseInt(value("numPreloadCount"), 10),
+        FadeTransitionDuration: parseInt(
+          value("numFadeTransitionDuration"),
+          10,
+        ),
+        SlideAnimationEnabled: checked("chkSlideAnimationEnabled"),
+        EnableTrailers: checked("chkEnableTrailers"),
+        SyncPageBackdrop: checked("chkSyncPageBackdrop"),
+      },
+    };
+
+    window.ApiClient.updatePluginConfiguration(CONFIG_PAGE_PLUGIN_ID, config)
+      .then((result) =>
+        window.Dashboard?.processPluginConfigurationUpdateResult?.(result),
+      )
+      .catch((error) =>
+        console.error("MediaBar: failed to save configuration:", error),
+      )
+      .finally(() => {
+        this.saving = false;
+        if (this.loaded) this.setSaveEnabled(page, true);
+        window.Dashboard?.hideLoadingMsg?.();
+      });
+  },
+
+  schedule() {
+    if (this.scheduled) return;
+    this.scheduled = true;
+
+    const run = () => {
+      this.scheduled = false;
+      this.init();
+    };
+
+    if (typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(run);
+    } else {
+      setTimeout(run, 0);
+    }
+  },
+
+  observe() {
+    if (this.observeAttached) return;
+    this.observeAttached = true;
+
+    const observer = new MutationObserver(() => this.schedule());
+    observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+    });
+
+    document.addEventListener(
+      "viewshow",
+      (event) => {
+        if (event.target && event.target.id === "mediaBarConfigurationPage") {
+          this.refresh();
+        }
+      },
+      true,
+    );
+    document.addEventListener(
+      "pageshow",
+      (event) => {
+        if (event.target && event.target.id === "mediaBarConfigurationPage") {
+          this.refresh();
+        }
+      },
+      true,
+    );
+
+    this.init();
+  },
 };
 
 window.slideshowPure = {
@@ -4522,6 +5398,7 @@ window.slideshowPure = {
   SlideshowManager,
   VisibilityObserver,
   PageBackdrop,
+  isHomeVisible,
   initSlideshowData: () => {
     SlideshowManager.loadSlideshowData();
   },
@@ -4540,4 +5417,7 @@ window.slideshowPure = {
   applyConfig,
   configRules: CONFIG_RULES,
   settings: SettingsPanel,
+  configPage: ConfigPage,
 };
+
+ConfigPage.observe();

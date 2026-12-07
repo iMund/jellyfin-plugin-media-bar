@@ -73,16 +73,32 @@ namespace Jellyfin.Plugin.MediaBar.Services
                 AssemblyLoadContext.All.SelectMany(x => x.Assemblies).FirstOrDefault(x =>
                     x.FullName?.Contains(".FileTransformation") ?? false);
 
-            if (fileTransformationAssembly != null)
+            if (fileTransformationAssembly == null)
             {
-                Type? pluginInterfaceType = fileTransformationAssembly.GetType("Jellyfin.Plugin.FileTransformation.PluginInterface");
+                m_logger.LogError(
+                    "Media Bar: the File Transformation plugin is not installed. Install File Transformation 3.0.3.0 or newer for Jellyfin 12.4; the bar will not appear without it.");
+                return Task.CompletedTask;
+            }
 
-                if (pluginInterfaceType != null)
+            Type? pluginInterfaceType = fileTransformationAssembly.GetType("Jellyfin.Plugin.FileTransformation.PluginInterface");
+            MethodInfo? registerTransformation = pluginInterfaceType?.GetMethod("RegisterTransformation");
+
+            if (registerTransformation == null)
+            {
+                m_logger.LogError(
+                    "Media Bar: the File Transformation plugin was found but its RegisterTransformation method is missing. Update File Transformation to 3.0.3.0 or newer.");
+                return Task.CompletedTask;
+            }
+
+            foreach (JObject payload in payloads)
+            {
+                try
                 {
-                    foreach (JObject payload in payloads)
-                    {
-                        pluginInterfaceType.GetMethod("RegisterTransformation")?.Invoke(null, new object?[] { payload });
-                    }
+                    registerTransformation.Invoke(null, new object?[] { payload });
+                }
+                catch (Exception ex)
+                {
+                    m_logger.LogError(ex, "Media Bar: failed to register transformation {Id}.", payload["id"]);
                 }
             }
 

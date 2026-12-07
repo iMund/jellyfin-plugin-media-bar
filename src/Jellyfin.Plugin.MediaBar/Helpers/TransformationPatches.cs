@@ -1,6 +1,9 @@
 ﻿using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Jellyfin.Extensions;
+using Jellyfin.Plugin.MediaBar.Attributes;
 using Jellyfin.Plugin.MediaBar.Configuration;
 using Jellyfin.Plugin.MediaBar.JellyfinVersionSpecific;
 using Jellyfin.Plugin.MediaBar.Model;
@@ -9,6 +12,7 @@ using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Playlists;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.MediaBar.Helpers
 {
@@ -87,26 +91,73 @@ namespace Jellyfin.Plugin.MediaBar.Helpers
         
         public static string IndexHtml(PatchRequestPayload payload)
         {
-            if (MediaBarPlugin.Instance.Configuration.Enabled == MediaBarState.Disabled)
-            {
-                return payload.Contents ?? string.Empty;
-            }
+            PluginConfiguration config = MediaBarPlugin.Instance.Configuration;
             
             Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream($"{typeof(MediaBarPlugin).Namespace}.Inject.index.html")!;
             using TextReader reader = new StreamReader(stream);
 
-            string importedHtml = reader
-                .ReadToEnd()
-                .Replace("{{AssetBaseUrl}}", ResolveAssetBaseUrl());
+            string template = reader.ReadToEnd();
+            string jellyfinVersion = JellyfinVersionAttribute.GetVersion() ?? "12.0.0";
 
-            string regex = Regex.Replace(payload.Contents!, "(</head>)", $"{importedHtml}$1");
+            if (jellyfinVersion.StartsWith("12.", StringComparison.Ordinal) &&
+                !PluginConfiguration.UsesEmbeddedAssets(config.VersionString, config.AllowUnpinnedRefs))
+            {
+                LogWarning("Media Bar: the configured CDN version is ignored on Jellyfin 12; using the embedded assets.");
+            }
 
-            return regex;
+            string assetBaseUrl = ResolveAssetBaseUrl(config, jellyfinVersion);
+            string assetVersion =
+                Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.0.0.0";
+
+            return BuildIndexHtml(
+                payload.Contents ?? string.Empty,
+                template,
+                config,
+                assetBaseUrl,
+                assetVersion);
         }
 
-        private static string ResolveAssetBaseUrl()
+        public static string BuildIndexHtml(
+            string contents,
+            string template,
+            PluginConfiguration config,
+            string assetBaseUrl,
+            string assetVersion)
         {
-            PluginConfiguration config = MediaBarPlugin.Instance.Configuration;
+            string html = template
+                .Replace("{{AssetBaseUrl}}", assetBaseUrl)
+                .Replace("{{AssetVersion}}", assetVersion);
+
+            // The stylesheet changes the home layout; only load it when the bar can appear.
+            // The script is always loaded so the configuration page keeps working while disabled.
+            string cssLink = config.Enabled == MediaBarState.Enabled
+                ? $"<link rel=\"stylesheet\" href=\"{assetBaseUrl}/slideshowpure.css?v={assetVersion}\" />"
+                : string.Empty;
+            html = html.Replace("{{CssLink}}", cssLink);
+
+            JsonObject webConfig = JsonSerializer
+                .SerializeToNode(config.WebConfig ?? new WebConfig())!
+                .AsObject();
+            webConfig["Enabled"] = config.Enabled.ToString();
+            html = html.Replace("{{WebConfigJson}}", webConfig.ToJsonString());
+
+            int headEnd = contents.IndexOf("</head>", StringComparison.OrdinalIgnoreCase);
+            if (headEnd < 0)
+            {
+                return contents;
+            }
+
+            return contents.Insert(headEnd, html);
+        }
+
+        public static string ResolveAssetBaseUrl(PluginConfiguration config, string jellyfinVersion)
+        {
+            if (jellyfinVersion.StartsWith("12.", StringComparison.Ordinal))
+            {
+                // Jellyfin 12 always serves the copy embedded in the plugin DLL.
+                return "../MediaBar";
+            }
+
             string version = config.VersionString.Trim();
 
             if (PluginConfiguration.UsesEmbeddedAssets(version, config.AllowUnpinnedRefs))
@@ -122,6 +173,20 @@ namespace Jellyfin.Plugin.MediaBar.Helpers
             }
 
             return $"https://cdn.jsdelivr.net/gh/IAmParadox27/jellyfin-plugin-media-bar@{version}";
+        }
+
+        private static void LogWarning(string message)
+        {
+            try
+            {
+                MediaBarPlugin.Instance.ServiceProvider
+                    .GetService<ILogger<MediaBarPlugin>>()
+                    ?.LogWarning("{Message}", message);
+            }
+            catch
+            {
+                // Logging must never break the page injection.
+            }
         }
 
         public static string HomeHtmlChunk(PatchRequestPayload payload)

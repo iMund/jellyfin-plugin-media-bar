@@ -26,15 +26,21 @@ As with a lot of devs, I am very momentum based in my personal life coding and t
 ## Installation
 
 ### Prerequisites
-- This plugin is based on Jellyfin Version `10.10.7`
-- The following plugins are required to also be installed, please following their installation guides:
-    - File Transformation (https://github.com/IAmParadox27/jellyfin-plugin-file-transformation) at least v2.2.1.0
+- Jellyfin `12.4`. This package targets `12.4.0.0`.
+- [File Transformation](https://github.com/IAmParadox27/jellyfin-plugin-file-transformation) `3.0.3.0` or newer, installed and enabled. The Media Bar is injected into the Jellyfin web page through it. Without File Transformation the bar does not appear.
 
-### Installation
-1. Add `https://www.iamparadox.dev/jellyfin/plugins/manifest.json` to your plugin repositories.
-2. Install `Media Bar` from the Catalogue.
-3. Restart Jellyfin.
-4. Force refresh your webpage (or app) and you should see your new Media Bar at the top of the home page.
+### Installing from the zip
+1. Download `MediaBar-12.4.0.zip` from the releases page, or build it with `./empacotar.sh`.
+2. Stop Jellyfin.
+3. Delete the old `MediaBar_3.0.2.0` folder from your plugins folder. It uses the same plugin ID as this build, and keeping both makes Jellyfin load the old files.
+4. Create a folder named `MediaBar_3.0.3.0` and extract the zip into it. The zip has the DLL, `meta.json` and the logo at the root.
+5. Start Jellyfin and refresh the web page with the cache disabled.
+
+On Jellyfin 12.4 the JavaScript and CSS are embedded in the plugin DLL and served by the plugin. The `Version` field in the settings is ignored in 12.4; the CDN copy is not used.
+
+### Building the package
+`./empacotar.sh` compiles the plugin and writes `dist/MediaBar-12.4.0.zip`. To validate a package, run `./empacotar.sh --check dist/MediaBar-12.4.0.zip`.
+
 ## Upcoming Features/Known Issues
 If you find an issue with any of the sections or usage of the plugin, please open an issue on GitHub.
 
@@ -138,6 +144,8 @@ Swap your two old lines for the block above. Three things changed:
 And that is it. Hard refresh your web page (CTRL+Shift+R) twice, and Profit!
 
 # Want a Custom List to be showcased instead of random items??
+
+> On Jellyfin 12.4 there is no editable `avatars/list.txt` inside jellyfin-web. Leave "Use physical avatars file" off and set an Avatars Playlist in the plugin settings; the plugin builds the list from that playlist. If the option is on, there is no file to read and the bar falls back to random library items.
 
 No worries this got you covered. 
 

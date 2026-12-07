@@ -1,4 +1,6 @@
 ﻿using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
 using Jellyfin.Extensions;
 using Jellyfin.Plugin.MediaBar.Configuration;
 using Jellyfin.Plugin.MediaBar.Helpers;
@@ -17,6 +19,11 @@ namespace Jellyfin.Plugin.MediaBar.Controllers
         [HttpGet("{file}")]
         public ActionResult GetFile([FromRoute] string file)
         {
+            if (file != "slideshowpure.js" && file != "slideshowpure.css")
+            {
+                return NotFound();
+            }
+
             Stream? fileStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Jellyfin.Plugin.MediaBar.Inject." + file);
 
             if (fileStream == null)
@@ -41,7 +48,18 @@ namespace Jellyfin.Plugin.MediaBar.Controllers
             {
                 contentType = "text/html";
             }
-        
+
+            string etag = "\"" + Convert.ToHexString(
+                SHA256.HashData(Encoding.UTF8.GetBytes(fileContents))) + "\"";
+
+            Response.Headers.ETag = etag;
+            Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+
+            if (Request.Headers.IfNoneMatch.Any(value => value == etag))
+            {
+                return StatusCode(304);
+            }
+
             return Content(fileContents, contentType);
         }
 
