@@ -73,7 +73,7 @@ PY
 }
 
 "$ROOT/empacotar.sh" >/dev/null
-GOOD="$ROOT/dist/MediaBar-12.4.0.zip"
+GOOD="$ROOT/dist/MediaBar-12.0.0.zip"
 
 expect_ok "pacote gerado é aceito" "$GOOD"
 
@@ -89,7 +89,7 @@ expect_fail "timestamp sem fuso é recusado" "$TMP/timestamp-sem-fuso.zip"
 mutate_meta "$GOOD" "$TMP/autoupdate.zip" autoUpdate 'true'
 expect_fail "autoUpdate true é recusado" "$TMP/autoupdate.zip"
 
-mutate_meta "$GOOD" "$TMP/abi.zip" targetAbi '"12.0.0.0"'
+mutate_meta "$GOOD" "$TMP/abi.zip" targetAbi '"12.4.0.0"'
 expect_fail "targetAbi errado é recusado" "$TMP/abi.zip"
 
 mutate_meta "$GOOD" "$TMP/versao.zip" version '"3.0.2.0"'

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Gera e confere o pacote do Media Bar para Jellyfin 12.4.
 # Uso:
-#   ./empacotar.sh                 gera dist/MediaBar-12.4.0.zip
+#   ./empacotar.sh                 gera dist/MediaBar-12.0.0.zip
 #   ./empacotar.sh --check <zip>   confere um zip já gerado
 
 set -euo pipefail
@@ -11,12 +11,12 @@ PROJECT="$ROOT/src/Jellyfin.Plugin.MediaBar/Jellyfin.Plugin.MediaBar.csproj"
 OUT_DIR="$ROOT/src/Jellyfin.Plugin.MediaBar/bin/Release/net10.0"
 DIST="$ROOT/dist"
 STAGE="$DIST/stage"
-ZIP="$DIST/MediaBar-12.4.0.zip"
+ZIP="$DIST/MediaBar-12.0.0.zip"
 
 DLL_NAME="Jellyfin.Plugin.MediaBar.dll"
-JELLYFIN_VERSION="12.4.0"
-PLUGIN_VERSION="3.0.4.0"
-TARGET_ABI="12.4.0.0"
+JELLYFIN_VERSION="12.0.0"
+PLUGIN_VERSION="3.1.0.0"
+TARGET_ABI="12.0.0.0"
 PLUGIN_GUID="08f615ea-2107-4f04-89cc-091035f54448"
 
 die() {

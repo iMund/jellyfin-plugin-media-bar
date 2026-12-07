@@ -76,7 +76,7 @@ namespace Jellyfin.Plugin.MediaBar.Services
             if (fileTransformationAssembly == null)
             {
                 m_logger.LogError(
-                    "Media Bar: the File Transformation plugin is not installed. Install File Transformation 3.0.3.0 or newer for Jellyfin 12.4; the bar will not appear without it.");
+                    "Media Bar: the File Transformation plugin is not installed. Install File Transformation 3.0.3.0 or newer for Jellyfin 12; the bar will not appear without it.");
                 return Task.CompletedTask;
             }
 

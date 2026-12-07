@@ -26,20 +26,46 @@ As with a lot of devs, I am very momentum based in my personal life coding and t
 ## Installation
 
 ### Prerequisites
-- Jellyfin `12.4`. This package targets `12.4.0.0`.
+- Jellyfin `12.0` or newer. This package targets `12.0.0.0`.
 - [File Transformation](https://github.com/IAmParadox27/jellyfin-plugin-file-transformation) `3.0.3.0` or newer, installed and enabled. The Media Bar is injected into the Jellyfin web page through it. Without File Transformation the bar does not appear.
 
+### Installing from the catalog
+1. Install File Transformation and restart Jellyfin.
+2. Open Dashboard > Plugins > Repositories and add:
+   `https://raw.githubusercontent.com/iMund/jellyfin-plugin-media-bar/main/manifest.json`
+3. Open the catalog, select Media Bar and install it.
+4. Restart Jellyfin and refresh the web page with the cache disabled.
+
+The catalog installs the plugin into a folder owned by the Jellyfin user and checks the checksum of the zip.
+
 ### Installing from the zip
-1. Download `MediaBar-12.4.0.zip` from the releases page, or build it with `./empacotar.sh`.
+If you prefer to install by hand:
+1. Download `MediaBar-12.0.0.zip` from the releases page, or build it with `./empacotar.sh`.
 2. Stop Jellyfin.
-3. Move the old `MediaBar_3.0.3.0` folder out of your plugins folder. It uses the same plugin ID as this build, and keeping both makes Jellyfin load the old files.
-4. Create a folder named `MediaBar_3.0.4.0` and extract the zip into it. The zip has the DLL, `meta.json` and the logo at the root.
+3. Move the old `MediaBar_3.0.4.0` folder out of your plugins folder. It uses the same plugin ID as this build, and keeping both makes Jellyfin load the old files.
+4. Create a folder named `MediaBar_3.1.0.0` and extract the zip into it. The zip has the DLL, `meta.json` and the logo at the root.
 5. Start Jellyfin and refresh the web page with the cache disabled.
 
-On Jellyfin 12.4 the JavaScript and CSS are embedded in the plugin DLL and served by the plugin. The `Version` field in the settings is ignored in 12.4; the CDN copy is not used.
+**File ownership.** When installing by hand, the plugin folder must have the same owner as the `plugins` folder. Jellyfin writes `meta.json` inside plugin folders at startup; if it cannot, the server does not finish starting and answers 503. On Linux, with the server stopped:
+
+```
+sudo chown -R --reference=plugins "plugins/MediaBar_<version>"
+```
+
+In Docker, the owner is the PUID/PGID set in the compose file, usually `1000:1000`. `docker exec <container> id` shows root on images that switch users at startup, so it does not tell you the right user.
+
+The Media Bar needs the File Transformation plugin installed and working. Its folder has the same ownership requirement.
+
+On Jellyfin 12.x the JavaScript and CSS are embedded in the plugin DLL and served by the plugin. The `Version` field in the settings is ignored in 12.x; the CDN copy is not used.
 
 ### Building the package
-`./empacotar.sh` compiles the plugin and writes `dist/MediaBar-12.4.0.zip`. To validate a package, run `./empacotar.sh --check dist/MediaBar-12.4.0.zip`.
+`./empacotar.sh` compiles the plugin and writes `dist/MediaBar-12.0.0.zip`. To validate a package, run `./empacotar.sh --check dist/MediaBar-12.0.0.zip`.
+
+### Trending from Seerr
+
+The Trending tab connects the bar to Seerr. Enter the Seerr address (without `/api/v1`) and an API key from Seerr > Settings > General. The plugin asks Seerr for the current trending movies and series, keeps only titles that exist in your library, and shows them in Seerr's order. Nothing outside the library appears, and there is no request button.
+
+The list is cached on the server for up to 24 hours and refreshed after 2 hours. If Seerr is offline, the last good list stays. When nothing matches, the bar falls back to the playlist or the library.
 
 ## Upcoming Features/Known Issues
 If you find an issue with any of the sections or usage of the plugin, please open an issue on GitHub.
