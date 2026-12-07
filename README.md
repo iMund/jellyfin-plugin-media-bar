@@ -32,8 +32,8 @@ As with a lot of devs, I am very momentum based in my personal life coding and t
 ### Installing from the zip
 1. Download `MediaBar-12.4.0.zip` from the releases page, or build it with `./empacotar.sh`.
 2. Stop Jellyfin.
-3. Delete the old `MediaBar_3.0.2.0` folder from your plugins folder. It uses the same plugin ID as this build, and keeping both makes Jellyfin load the old files.
-4. Create a folder named `MediaBar_3.0.3.0` and extract the zip into it. The zip has the DLL, `meta.json` and the logo at the root.
+3. Move the old `MediaBar_3.0.3.0` folder out of your plugins folder. It uses the same plugin ID as this build, and keeping both makes Jellyfin load the old files.
+4. Create a folder named `MediaBar_3.0.4.0` and extract the zip into it. The zip has the DLL, `meta.json` and the logo at the root.
 5. Start Jellyfin and refresh the web page with the cache disabled.
 
 On Jellyfin 12.4 the JavaScript and CSS are embedded in the plugin DLL and served by the plugin. The `Version` field in the settings is ignored in 12.4; the CDN copy is not used.

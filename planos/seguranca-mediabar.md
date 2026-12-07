@@ -1,6 +1,6 @@
 # Segurança do Media Bar: endpoints anônimos, SVG e versão
 
-Status: implementado e validado no `JellyfinTeste` em 07/12/2026. Nenhum commit, push ou release sem autorização do dono. A instalação de produção continua na 3.0.3.0; este ciclo gerou a 3.0.4.0 para teste local.
+Status: implementado e validado no `JellyfinTeste` em 07/12/2026. Commit e release autorizados pelo dono; execução em andamento. A instalação de produção continua na 3.0.3.0 até a release ser publicada.
 
 ## 1. Problema
 
