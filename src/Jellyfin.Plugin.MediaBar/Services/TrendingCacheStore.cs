@@ -1,8 +1,8 @@
 using System.Text.Json;
-using Jellyfin.Plugin.MediaBar.Model;
+using Jellyfin.Plugin.MediaBarPlus.Model;
 using MediaBrowser.Common.Configuration;
 
-namespace Jellyfin.Plugin.MediaBar.Services
+namespace Jellyfin.Plugin.MediaBarPlus.Services
 {
     public interface ITrendingCacheStore
     {
@@ -22,7 +22,7 @@ namespace Jellyfin.Plugin.MediaBar.Services
 
         public FileTrendingCacheStore(IApplicationPaths applicationPaths)
         {
-            _path = Path.Combine(applicationPaths.DataPath, "MediaBar", "trending.json");
+            _path = Path.Combine(applicationPaths.DataPath, "MediaBarPlus", "trending.json");
         }
 
         public TrendingCache? Load()

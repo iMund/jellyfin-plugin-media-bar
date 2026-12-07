@@ -1,6 +1,6 @@
 using MediaBrowser.Model.Tasks;
 
-namespace Jellyfin.Plugin.MediaBar.Services
+namespace Jellyfin.Plugin.MediaBarPlus.Services
 {
     public sealed class TrendingRefreshTask : IScheduledTask
     {
@@ -13,11 +13,11 @@ namespace Jellyfin.Plugin.MediaBar.Services
             _trendingService = trendingService;
         }
 
-        public string Name => "MediaBar Trending";
+        public string Name => "MediaBar+ Trending";
 
-        public string Key => "Jellyfin.Plugin.MediaBar.Trending";
+        public string Key => "Jellyfin.Plugin.MediaBarPlus.Trending";
 
-        public string Description => "Refreshes the Media Bar trending list from Seerr.";
+        public string Description => "Refreshes the Media Bar+ trending list from Seerr.";
 
         public string Category => "Startup Services";
 

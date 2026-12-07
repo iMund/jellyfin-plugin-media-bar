@@ -172,7 +172,7 @@ const SCENARIOS = {
 
     assert.equal(
       id,
-      "08f615ea-2107-4f04-89cc-091035f54448",
+      "9d98372c-f86d-4053-b058-403201e4484b",
       "id do plugin mudou",
     );
     assert.equal(config.Enabled, "Enabled", "Enabled");
@@ -578,7 +578,7 @@ const SCENARIOS = {
     );
     assert.equal(window.__ajaxCalls[0].type, "POST", "metodo do teste");
     assert.equal(
-      window.__ajaxCalls[0].url.includes("MediaBar/Trending/Refresh"),
+      window.__ajaxCalls[0].url.includes("MediaBarPlus/Trending/Refresh"),
       true,
       "url do teste",
     );
@@ -847,6 +847,35 @@ const SCENARIOS = {
     assert.ok(bar.querySelector("#saveConfig"), "save fora da barra");
     write(true, {});
   },
+
+  "avisa quando o original esta instalado": async () => {
+    await waitFor(
+      () => document.querySelector("#originalMediaBarWarning").hidden === false,
+      4000,
+      "aviso visivel",
+    );
+    assert.equal(
+      window.__loadId,
+      "9d98372c-f86d-4053-b058-403201e4484b",
+      "config lida pelo guid novo",
+    );
+    write(true, {});
+  },
+
+  "esconde o aviso sem o original": async () => {
+    await waitFor(
+      () =>
+        document.querySelector("[data-id=numShuffleInterval]").value === "4321",
+      4000,
+      "formulario preenchido",
+    );
+    assert.equal(
+      document.querySelector("#originalMediaBarWarning").hidden,
+      true,
+      "aviso escondido",
+    );
+    write(true, {});
+  },
 };
 
 const CONFIG_HTML = await readFile(
@@ -860,6 +889,7 @@ const SCENARIO_FLAGS = {
   "save bloqueado antes do load": { loadDelay: 800 },
   "save continua bloqueado se o load falhar": { loadFailure: true },
   "teste bloqueado antes do load": { loadDelay: 800 },
+  "avisa quando o original esta instalado": { originalInstalled: true },
 };
 
 const FAKES = (scenario) => {
@@ -877,6 +907,7 @@ window.__saved = [];
 window.__processed = 0;
 window.__serverConfig = ${JSON.stringify(SERVER_CONFIG)};
 ${serverEnabled}
+${flags.originalInstalled ? "window.__serverConfig.WebConfig.OriginalMediaBarInstalled = true;" : ""}
 ${mediaBarConfig}
 window.__loadDelay = ${flags.loadDelay || 0};
 window.__loadFailure = ${Boolean(flags.loadFailure)};

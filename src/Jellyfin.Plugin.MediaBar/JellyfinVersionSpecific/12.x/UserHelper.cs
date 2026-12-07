@@ -1,6 +1,6 @@
-﻿using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Library;
 
-namespace Jellyfin.Plugin.MediaBar.JellyfinVersionSpecific
+namespace Jellyfin.Plugin.MediaBarPlus.JellyfinVersionSpecific
 {
     public static class UserHelper
     {

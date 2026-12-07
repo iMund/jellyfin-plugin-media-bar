@@ -72,13 +72,41 @@ PY
     rezip "$work" "$dest"
 }
 
-"$ROOT/empacotar.sh" >/dev/null
-GOOD="$ROOT/dist/MediaBar-12.0.0.zip"
+MEDIABAR_DIST="$TMP/dist" "$ROOT/empacotar.sh" >/dev/null
+GOOD="$TMP/dist/MediaBarPlus-12.0.0.zip"
 
 expect_ok "pacote gerado é aceito" "$GOOD"
 
+meta_field() {
+    python3 - "$GOOD" "$1" <<'PY'
+import json
+import sys
+import zipfile
+
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    meta = json.loads(archive.read("meta.json"))
+print(meta[sys.argv[2]])
+PY
+}
+
+[ "$(meta_field guid)" = "9d98372c-f86d-4053-b058-403201e4484b" ] \
+    && ok "GUID do pacote confere" \
+    || bad "GUID do pacote nao confere"
+[ "$(meta_field name)" = "Media Bar+" ] \
+    && ok "nome do pacote confere" \
+    || bad "nome do pacote nao confere"
+[ "$(meta_field owner)" = "iMund (based on the work of MakD and IAmParadox27)" ] \
+    && ok "owner do pacote confere" \
+    || bad "owner do pacote nao confere"
+
 mutate_meta "$GOOD" "$TMP/guid.zip" guid '"00000000-0000-0000-0000-000000000000"'
 expect_fail "GUID errado é recusado" "$TMP/guid.zip"
+
+mutate_meta "$GOOD" "$TMP/nome.zip" name '"Media Bar"'
+expect_fail "nome errado é recusado" "$TMP/nome.zip"
+
+mutate_meta "$GOOD" "$TMP/credito.zip" description '"Slideshow of movies and TV shows on the Jellyfin home page."'
+expect_fail "descricao sem credito é recusada" "$TMP/credito.zip"
 
 mutate_meta "$GOOD" "$TMP/timestamp.zip" timestamp '"2026-13-45T99:99:99Z"'
 expect_fail "timestamp inválido é recusado" "$TMP/timestamp.zip"
@@ -95,21 +123,24 @@ expect_fail "targetAbi errado é recusado" "$TMP/abi.zip"
 mutate_meta "$GOOD" "$TMP/versao.zip" version '"3.0.2.0"'
 expect_fail "versão errada é recusada" "$TMP/versao.zip"
 
-mutate_meta "$GOOD" "$TMP/assemblies.zip" assemblies '"Jellyfin.Plugin.MediaBar.dll"'
+mutate_meta "$GOOD" "$TMP/assemblies.zip" assemblies '"Jellyfin.Plugin.MediaBarPlus.dll"'
 expect_fail "assemblies fora de lista é recusado" "$TMP/assemblies.zip"
 
+mutate_meta "$GOOD" "$TMP/assemblies-nome.zip" assemblies '["Jellyfin.Plugin.MediaBar.dll"]'
+expect_fail "DLL com nome antigo é recusada" "$TMP/assemblies-nome.zip"
+
 unpack "$GOOD" "$TMP/work"
-rm -f "$TMP/work/Jellyfin.Plugin.MediaBar.dll"
+rm -f "$TMP/work/Jellyfin.Plugin.MediaBarPlus.dll"
 rezip "$TMP/work" "$TMP/sem-dll.zip"
 expect_fail "zip sem DLL é recusado" "$TMP/sem-dll.zip"
 
 unpack "$GOOD" "$TMP/work"
-cp "$TMP/work/Jellyfin.Plugin.MediaBar.dll" "$TMP/work/Jellyfin.Plugin.MediaBar.pdb"
+cp "$TMP/work/Jellyfin.Plugin.MediaBarPlus.dll" "$TMP/work/Jellyfin.Plugin.MediaBarPlus.pdb"
 rezip "$TMP/work" "$TMP/com-pdb.zip"
 expect_fail "zip com pdb é recusado" "$TMP/com-pdb.zip"
 
 unpack "$GOOD" "$TMP/work"
-cp "$TMP/work/Jellyfin.Plugin.MediaBar.dll" "$TMP/work/Jellyfin.Model.dll"
+cp "$TMP/work/Jellyfin.Plugin.MediaBarPlus.dll" "$TMP/work/Jellyfin.Model.dll"
 rezip "$TMP/work" "$TMP/dll-extra.zip"
 expect_fail "zip com DLL do Jellyfin é recusado" "$TMP/dll-extra.zip"
 

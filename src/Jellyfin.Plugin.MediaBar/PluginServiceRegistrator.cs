@@ -1,11 +1,11 @@
-﻿using System;
+using System;
 using System.Net;
-using Jellyfin.Plugin.MediaBar.Services;
+using Jellyfin.Plugin.MediaBarPlus.Services;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Plugins;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Jellyfin.Plugin.MediaBar
+namespace Jellyfin.Plugin.MediaBarPlus
 {
     public class PluginServiceRegistrator : IPluginServiceRegistrator
     {

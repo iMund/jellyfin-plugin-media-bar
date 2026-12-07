@@ -1,6 +1,6 @@
-﻿using System.Reflection;
+using System.Reflection;
 
-namespace Jellyfin.Plugin.MediaBar.Attributes
+namespace Jellyfin.Plugin.MediaBarPlus.Attributes
 {
     [AttributeUsage(AttributeTargets.Assembly)]
     public class JellyfinVersionAttribute : Attribute

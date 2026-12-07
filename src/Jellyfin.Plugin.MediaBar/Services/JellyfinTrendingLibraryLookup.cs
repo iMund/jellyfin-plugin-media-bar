@@ -1,14 +1,14 @@
 using System.Globalization;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
-using Jellyfin.Plugin.MediaBar.Model;
+using Jellyfin.Plugin.MediaBarPlus.Model;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Entities;
 
-namespace Jellyfin.Plugin.MediaBar.Services
+namespace Jellyfin.Plugin.MediaBarPlus.Services
 {
     public sealed class JellyfinTrendingLibraryLookup : ITrendingLibraryLookup
     {
@@ -43,10 +43,16 @@ namespace Jellyfin.Plugin.MediaBar.Services
                 return TrendingResolution.MissingItem();
             }
 
+            if (userId == Guid.Empty)
+            {
+                // API keys have no user; never touch the shared cache for them.
+                return TrendingResolution.HiddenItem();
+            }
+
             User? user = _userManager.GetUserById(userId);
             if (user is null)
             {
-                return TrendingResolution.MissingItem();
+                return TrendingResolution.HiddenItem();
             }
 
             BaseItemKind kind = KindFor(cached.MediaType);
@@ -74,15 +80,23 @@ namespace Jellyfin.Plugin.MediaBar.Services
             BaseItem? found = Find(cached.MediaType, cached.TmdbId, user);
             if (found is not null)
             {
+                // The TMDb search only filters libraries; re-check the full user policy
+                // before returning or persisting this GUID.
+                BaseItem? visible = _libraryManager.GetItemById<BaseItem>(found.Id, user);
+                if (visible is null)
+                {
+                    return TrendingResolution.HiddenItem();
+                }
+
                 return TrendingResolution.VisibleItem(
                     new TrendingItem
                     {
                         MediaType = cached.MediaType,
                         TmdbId = cached.TmdbId,
-                        ItemId = found.Id.ToString("D"),
+                        ItemId = visible.Id.ToString("D"),
                     },
                     !string.Equals(
-                        found.Id.ToString("D"),
+                        visible.Id.ToString("D"),
                         cached.ItemId,
                         StringComparison.OrdinalIgnoreCase));
             }

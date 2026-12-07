@@ -325,9 +325,14 @@ window.ApiClient = {
 window.__trending = ${JSON.stringify(trending)};
 window.__trendingMode = ${JSON.stringify(trendingMode)};
 window.__listText = ${JSON.stringify(listText)};
+window.__badTrendingUrl = null;
 window.fetch = async (input) => {
   const url = typeof input === "string" ? input : input.url;
-  if (url.includes("/MediaBar/Trending")) {
+  if (url.includes("/MediaBar/Trending") && !url.includes("/MediaBarPlus/Trending")) {
+    window.__badTrendingUrl = url;
+    return new Response("", { status: 404 });
+  }
+  if (url.includes("/MediaBarPlus/Trending")) {
     if (window.__trendingMode === "error") return new Response("", { status: 500 });
     if (window.__trendingMode === "404") return new Response("", { status: 404 });
     return json(window.__trending);
@@ -430,6 +435,9 @@ window.__scenario = ${JSON.stringify(name)};
       throw new Error("cenario desconhecido: " + scenario);
     }
     await scenarios[scenario]();
+    if (window.__badTrendingUrl) {
+      throw new Error("rota antiga do em alta: " + window.__badTrendingUrl);
+    }
   } catch (error) {
     write(false, { error: String(error), stack: error && error.stack });
   }

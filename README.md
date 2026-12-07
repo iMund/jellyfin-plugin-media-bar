@@ -1,67 +1,68 @@
-<h1 align="center">Media Bar</h1>
+<h1 align="center">Media Bar+</h1>
 <h2 align="center">A Jellyfin Plugin</h2>
 <p align="center">
-	<img alt="Logo" src="https://raw.githubusercontent.com/IAmParadox27/jellyfin-plugin-media-bar/main/src/logo.png" />
+	<img alt="Logo" src="src/logo.png" />
 	<br />
 	<br />
-	<a href="https://github.com/IAmParadox27/jellyfin-plugin-media-bar/?tab=License-1-ov-file">
+	<a href="LICENSE.md">
 		<img alt="DBAD" src="https://img.shields.io/badge/license-DBAD-blue" />
 	</a>
-	<a href="https://github.com/IAmParadox27/jellyfin-plugin-media-bar/releases">
-		<img alt="Current Release" src="https://img.shields.io/github/release/IAmParadox27/jellyfin-plugin-media-bar.svg" />
+	<a href="https://github.com/iMund/jellyfin-plugin-media-bar/releases">
+		<img alt="Current Release" src="https://img.shields.io/github/release/iMund/jellyfin-plugin-media-bar.svg" />
 	</a>
-	<a href='https://ko-fi.com/iamparadox27' target='_blank'><img height='20' style='border:0px;height:20px;' src='https://storage.ko-fi.com/cdn/kofi4.png?v=6' border='0' alt='Buy Me a Coffee at ko-fi.com' /></a>
 </p>
 
 Based on the original Media Bar by [MakD](https://github.com/MakD/Jellyfin-Media-Bar) and [IAmParadox27](https://github.com/IAmParadox27/jellyfin-plugin-media-bar).
 
+## Before you install
+
+- **Uninstall the original Media Bar.** Media Bar+ and the original both change the Jellyfin home screen and cannot run together. Settings from the original or from the old fork are not migrated: note the Seerr URL and API key before switching.
+- **Install File Transformation.** Media Bar+ needs [File Transformation](https://github.com/IAmParadox27/jellyfin-plugin-file-transformation) `3.0.3.0` or newer, installed and enabled. Without it, the bar does not appear.
+
 ## Reporting Issues
 
-If you face issues relating to the visuals or behaviour of buttons added by the Media Bar please report them on MakD's repo (the one this is forked from). This plugin pulls the content from their repo directly and is only in control of adding it without the need for modifying your JF install files.
+Report issues with Media Bar+ on [this repository](https://github.com/iMund/jellyfin-plugin-media-bar/issues).
 
-Any issues with plugin's settings (including using a playlist as your avatar's playlist) should be made here.
-## Development Update - 20th August 2025
-
-Hey all! Things are changing with my plugins are more and more people start to use them and report issues. In order to make it easier for me to manage I'm splitting bugs and features into different areas. For feature requests please head over to <a href="https://features.iamparadox.dev/">https://features.iamparadox.dev/</a> where you'll be able to signin with GitHub and make a feature request. For bugs please report them on the relevant GitHub repo and they will be added to the <a href="https://github.com/users/IAmParadox27/projects/1/views/1">project board</a> when I've seen them. I've found myself struggling to know when issues are made and such recently so I'm also planning to create a system that will monitor a particular view for new issues that come up and send me a notification which should hopefully allow me to keep more up to date and act faster on various issues.
-
-As with a lot of devs, I am very momentum based in my personal life coding and there are often times when these projects may appear dormant, I assure you now that I don't plan to let these projects go stale for a long time, there just might be times where there isn't an update or response for a couple weeks, but I'll try to keep that better than it has been. With all new releases to Jellyfin I will be updating as soon as possible, I have already made a start on 10.11.0 and will release an update to my plugins hopefully not long after that version is officially released!
 ## Installation
 
 ### Prerequisites
 - Jellyfin `12.0` or newer. This package targets `12.0.0.0`.
-- [File Transformation](https://github.com/IAmParadox27/jellyfin-plugin-file-transformation) `3.0.3.0` or newer, installed and enabled. The Media Bar is injected into the Jellyfin web page through it. Without File Transformation the bar does not appear.
+- [File Transformation](https://github.com/IAmParadox27/jellyfin-plugin-file-transformation) `3.0.3.0` or newer, installed and enabled. Media Bar+ is injected into the Jellyfin web page through it. Without File Transformation the bar does not appear.
 
 ### Installing from the catalog
-1. Install File Transformation and restart Jellyfin.
-2. Open Dashboard > Plugins > Repositories and add:
+1. Uninstall the original Media Bar from Dashboard > Plugins and restart Jellyfin.
+2. Install File Transformation and restart Jellyfin.
+3. Open Dashboard > Plugins > Repositories and add:
    `https://raw.githubusercontent.com/iMund/jellyfin-plugin-media-bar/main/manifest.json`
-3. Open the catalog, select Media Bar and install it.
-4. Restart Jellyfin and refresh the web page with the cache disabled.
+4. Open the catalog, select Media Bar+ and install it.
+5. Restart Jellyfin and refresh the web page with the cache disabled.
 
 The catalog installs the plugin into a folder owned by the Jellyfin user and checks the checksum of the zip.
 
 ### Installing from the zip
 If you prefer to install by hand:
-1. Download `MediaBar-12.0.0.zip` from the releases page, or build it with `./empacotar.sh`.
+1. Download `MediaBarPlus-12.0.0.zip` from the releases page, or build it with `./empacotar.sh`.
 2. Stop Jellyfin.
-3. Move the old `MediaBar_3.0.4.0` folder out of your plugins folder. It uses the same plugin ID as this build, and keeping both makes Jellyfin load the old files.
-4. Create a folder named `MediaBar_3.1.0.0` and extract the zip into it. The zip has the DLL, `meta.json` and the logo at the root.
+3. Uninstall the original Media Bar from Dashboard > Plugins, or move its folder out of the plugins folder. Also move any old fork folder (`Media Bar_*` or `MediaBar_*`): those builds use another plugin ID, but they change the same home screen.
+4. Create a folder named `Media Bar+_3.1.0.0` and extract the zip into it. The zip has the DLL, `meta.json` and the logo at the root.
 5. Start Jellyfin and refresh the web page with the cache disabled.
+
+Settings are not migrated from the original Media Bar or from the old fork. Configure the bar again and paste the Seerr API key. The old configuration file is left untouched.
 
 **File ownership.** When installing by hand, the plugin folder must have the same owner as the `plugins` folder. Jellyfin writes `meta.json` inside plugin folders at startup; if it cannot, the server does not finish starting and answers 503. On Linux, with the server stopped:
 
 ```
-sudo chown -R --reference=plugins "plugins/MediaBar_<version>"
+sudo chown -R --reference=plugins "plugins/Media Bar+_<version>"
 ```
 
 In Docker, the owner is the PUID/PGID set in the compose file, usually `1000:1000`. `docker exec <container> id` shows root on images that switch users at startup, so it does not tell you the right user.
 
-The Media Bar needs the File Transformation plugin installed and working. Its folder has the same ownership requirement.
+Media Bar+ needs the File Transformation plugin installed and working. Its folder has the same ownership requirement.
 
 On Jellyfin 12.x the JavaScript and CSS are embedded in the plugin DLL and served by the plugin. The `Version` field in the settings is ignored in 12.x; the CDN copy is not used.
 
 ### Building the package
-`./empacotar.sh` compiles the plugin and writes `dist/MediaBar-12.0.0.zip`. To validate a package, run `./empacotar.sh --check dist/MediaBar-12.0.0.zip`.
+`./empacotar.sh` compiles the plugin and writes `dist/MediaBarPlus-12.0.0.zip`. To validate a package, run `./empacotar.sh --check dist/MediaBarPlus-12.0.0.zip`.
 
 ### Trending from Seerr
 
@@ -91,7 +92,7 @@ This is common, particularly on a fresh install. The first thing you should try 
 ![image](https://github.com/user-attachments/assets/6f8c3fc7-89a3-4475-b8a6-cd4a58d51b84)
 
 ## Credits
-Credits for this fork go to @MakD for the original Media Bar, to @IAmParadox27 for the Jellyfin plugin it is based on, and to @BobHasNoSoul and @SethBacon for their influence on MakD. For full credits see the original README content below.
+Credits for Media Bar+ go to @MakD for the original Media Bar, to @IAmParadox27 for the Jellyfin plugin it is based on, and to @BobHasNoSoul and @SethBacon for their influence on MakD. For full credits see the original README content below.
 
 ## Original README
 

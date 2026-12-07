@@ -1,25 +1,34 @@
-﻿using System.Reflection;
+using System.Reflection;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
-using Jellyfin.Plugin.MediaBar.Configuration;
-using Jellyfin.Plugin.MediaBar.Model;
-using Jellyfin.Plugin.MediaBar.Services;
+using Jellyfin.Plugin.MediaBarPlus.Configuration;
+using Jellyfin.Plugin.MediaBarPlus.Model;
+using Jellyfin.Plugin.MediaBarPlus.Services;
 using MediaBrowser.Common.Api;
+using MediaBrowser.Common.Plugins;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
 
-namespace Jellyfin.Plugin.MediaBar.Controllers
+namespace Jellyfin.Plugin.MediaBarPlus.Controllers
 {
-    [Route("[controller]")]
+    [Route("MediaBarPlus")]
     public class MediaBarController : ControllerBase
     {
         private readonly ITrendingService? _trendingService;
+        private readonly IPluginManager? _pluginManager;
+        private readonly ILogger<MediaBarPlugin>? _logger;
 
-        public MediaBarController(ITrendingService? trendingService = null)
+        public MediaBarController(
+            ITrendingService? trendingService = null,
+            IPluginManager? pluginManager = null,
+            ILogger<MediaBarPlugin>? logger = null)
         {
             _trendingService = trendingService;
+            _pluginManager = pluginManager;
+            _logger = logger;
         }
 
         [HttpGet("{file}")]
@@ -30,7 +39,7 @@ namespace Jellyfin.Plugin.MediaBar.Controllers
                 return NotFound();
             }
 
-            Stream? fileStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Jellyfin.Plugin.MediaBar.Inject." + file);
+            Stream? fileStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Jellyfin.Plugin.MediaBarPlus.Inject." + file);
 
             if (fileStream == null)
             {
@@ -73,6 +82,8 @@ namespace Jellyfin.Plugin.MediaBar.Controllers
         [HttpGet("WebConfig")]
         public ActionResult<WebConfig> GetWebConfig()
         {
+            MediaBarPlugin.WarnIfOriginalInstalled(_pluginManager, _logger);
+
             return Ok(MediaBarPlugin.Instance.Configuration.WebConfig);
         }
 
@@ -112,7 +123,14 @@ namespace Jellyfin.Plugin.MediaBar.Controllers
             string? raw = User?.FindFirst("Jellyfin-UserId")?.Value
                 ?? User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
 
-            return Guid.TryParse(raw, out Guid userId) ? userId : null;
+            return ParseUserId(raw);
+        }
+
+        public static Guid? ParseUserId(string? raw)
+        {
+            return Guid.TryParse(raw, out Guid userId) && userId != Guid.Empty
+                ? userId
+                : null;
         }
 
         public static bool IfNoneMatchMatches(string? header, string etag)

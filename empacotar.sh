@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Gera e confere o pacote do Media Bar para Jellyfin 12.4.
+# Gera e confere o pacote do Media Bar+ para Jellyfin 12.4.
 # Uso:
-#   ./empacotar.sh                 gera dist/MediaBar-12.0.0.zip
+#   ./empacotar.sh                 gera dist/MediaBarPlus-12.0.0.zip
 #   ./empacotar.sh --check <zip>   confere um zip já gerado
 
 set -euo pipefail
@@ -9,15 +9,17 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT="$ROOT/src/Jellyfin.Plugin.MediaBar/Jellyfin.Plugin.MediaBar.csproj"
 OUT_DIR="$ROOT/src/Jellyfin.Plugin.MediaBar/bin/Release/net10.0"
-DIST="$ROOT/dist"
+# MEDIABAR_DIST permite gerar o zip numa pasta temporária (usado nos testes).
+DIST="${MEDIABAR_DIST:-$ROOT/dist}"
 STAGE="$DIST/stage"
-ZIP="$DIST/MediaBar-12.0.0.zip"
+ZIP="$DIST/MediaBarPlus-12.0.0.zip"
 
-DLL_NAME="Jellyfin.Plugin.MediaBar.dll"
+DLL_NAME="Jellyfin.Plugin.MediaBarPlus.dll"
 JELLYFIN_VERSION="12.0.0"
 PLUGIN_VERSION="3.1.0.0"
 TARGET_ABI="12.0.0.0"
-PLUGIN_GUID="08f615ea-2107-4f04-89cc-091035f54448"
+PLUGIN_GUID="9d98372c-f86d-4053-b058-403201e4484b"
+PLUGIN_NAME="Media Bar+"
 
 die() {
     echo "erro: $*" >&2
@@ -63,9 +65,9 @@ import sys
 
 meta = {
     "guid": "$PLUGIN_GUID",
-    "name": "Media Bar",
-    "description": "Slideshow of movies and TV shows on the Jellyfin home page.",
-    "overview": "Shows a rotating bar with backdrops, logos and details of movies and TV shows at the top of the Jellyfin home page.",
+    "name": "$PLUGIN_NAME",
+    "description": "Slideshow of movies and TV shows on the Jellyfin home page. Based on the original Media Bar by MakD and IAmParadox27. Uninstall the original Media Bar before installing Media Bar+.",
+    "overview": "Shows a rotating bar with backdrops, logos and details of movies and TV shows at the top of the Jellyfin home page. Based on the original Media Bar by MakD and IAmParadox27. Uninstall the original Media Bar before installing Media Bar+.",
     "owner": "iMund (based on the work of MakD and IAmParadox27)",
     "category": "General",
     "version": "$PLUGIN_VERSION",
@@ -128,12 +130,12 @@ check_zip() {
     total="$(find "$tmp" -type f | wc -l)"
     [ "$total" -eq 3 ] || die "o zip deve ter exatamente 3 arquivos; tem $total"
 
-    python3 - "$tmp/meta.json" "$PLUGIN_GUID" "$PLUGIN_VERSION" "$TARGET_ABI" <<'PY'
+    python3 - "$tmp/meta.json" "$PLUGIN_GUID" "$PLUGIN_VERSION" "$TARGET_ABI" "$PLUGIN_NAME" "$DLL_NAME" <<'PY'
 import datetime
 import json
 import sys
 
-path, guid, version, target_abi = sys.argv[1:5]
+path, guid, version, target_abi, plugin_name, dll_name = sys.argv[1:7]
 errors = []
 
 with open(path, encoding="utf-8") as handle:
@@ -144,10 +146,14 @@ def need(condition, message):
         errors.append(message)
 
 need(str(meta.get("guid", "")).lower() == guid.lower(), "guid não confere")
-need(meta.get("name") == "Media Bar", "name deve ser Media Bar")
+need(meta.get("name") == plugin_name, "name deve ser " + plugin_name)
 need(isinstance(meta.get("description"), str) and meta["description"].strip(), "description vazia")
 need(isinstance(meta.get("overview"), str) and meta["overview"].strip(), "overview vazia")
+need("Based on the original Media Bar by MakD and IAmParadox27." in (meta.get("description") or ""), "description sem o credito")
+need("Based on the original Media Bar by MakD and IAmParadox27." in (meta.get("overview") or ""), "overview sem o credito")
+need("Uninstall the original Media Bar" in (meta.get("description") or ""), "description sem o aviso do original")
 need(isinstance(meta.get("owner"), str) and meta["owner"].strip(), "owner vazio")
+need(meta.get("owner") == "iMund (based on the work of MakD and IAmParadox27)", "owner nao confere")
 need(isinstance(meta.get("category"), str) and meta["category"].strip(), "category vazia")
 need(meta.get("version") == version, "version deve ser " + version)
 need(meta.get("targetAbi") == target_abi, "targetAbi deve ser " + target_abi)
@@ -157,8 +163,8 @@ need(meta.get("imagePath") == "logo.png", "imagePath deve ser logo.png")
 need(
     isinstance(meta.get("assemblies"), list)
     and all(isinstance(item, str) for item in meta["assemblies"])
-    and meta["assemblies"] == ["Jellyfin.Plugin.MediaBar.dll"],
-    "assemblies deve ser [\"Jellyfin.Plugin.MediaBar.dll\"]",
+    and meta["assemblies"] == [dll_name],
+    "assemblies deve ser [" + dll_name + "]",
 )
 
 timestamp = meta.get("timestamp")
@@ -197,10 +203,10 @@ PY
     embedded="$(strings "$tmp/$DLL_NAME")"
 
     for resource in \
-        Jellyfin.Plugin.MediaBar.Inject.slideshowpure.js \
-        Jellyfin.Plugin.MediaBar.Inject.slideshowpure.css \
-        Jellyfin.Plugin.MediaBar.Inject.index.html \
-        Jellyfin.Plugin.MediaBar.Configuration.config.html; do
+        Jellyfin.Plugin.MediaBarPlus.Inject.slideshowpure.js \
+        Jellyfin.Plugin.MediaBarPlus.Inject.slideshowpure.css \
+        Jellyfin.Plugin.MediaBarPlus.Inject.index.html \
+        Jellyfin.Plugin.MediaBarPlus.Configuration.config.html; do
         grep -qF "$resource" <<<"$embedded" ||
             die "recurso embutido ausente na DLL: $resource"
     done

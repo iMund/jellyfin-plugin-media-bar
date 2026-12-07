@@ -1634,7 +1634,7 @@ const ApiUtils = {
   async fetchTrendingItems(guard = null) {
     try {
       const response = await fetchWithTimeout(
-        `${STATE.jellyfinData.serverAddress}/MediaBar/Trending`,
+        `${STATE.jellyfinData.serverAddress}/MediaBarPlus/Trending`,
         { headers: this.getAuthHeaders() },
       );
 
@@ -5398,7 +5398,7 @@ const initPageVisibilityHandler = () => {
   });
 };
 
-const CONFIG_PAGE_PLUGIN_ID = "08f615ea-2107-4f04-89cc-091035f54448";
+const CONFIG_PAGE_PLUGIN_ID = "9d98372c-f86d-4053-b058-403201e4484b";
 
 const ConfigPage = {
   initializedPages: new WeakSet(),
@@ -5411,7 +5411,7 @@ const ConfigPage = {
   testing: false,
 
   currentPage() {
-    return document.getElementById("mediaBarConfigurationPage");
+    return document.getElementById("mediaBarPlusConfigurationPage");
   },
 
   setSaveEnabled(page, enabled) {
@@ -5574,6 +5574,10 @@ const ConfigPage = {
       setChecked("chkSyncPageBackdrop", web.SyncPageBackdrop);
 
       this.imageSvgs = web.ImageSvgs || {};
+      const originalWarning = page.querySelector("#originalMediaBarWarning");
+      if (originalWarning) {
+        originalWarning.hidden = web.OriginalMediaBarInstalled !== true;
+      }
       this.loaded = true;
       this.setSaveEnabled(page, true);
       this.setTestEnabled(page, true);
@@ -5582,7 +5586,7 @@ const ConfigPage = {
         this.loaded = false;
         this.setSaveEnabled(page, false);
         this.setTestEnabled(page, false);
-        console.error("MediaBar: failed to load configuration:", error);
+        console.error("MediaBar+: failed to load configuration:", error);
       }
     } finally {
       if (token === this.loadToken) {
@@ -5662,7 +5666,7 @@ const ConfigPage = {
     try {
       await this.saveConfiguration(page, { processResult: true });
     } catch (error) {
-      console.error("MediaBar: failed to save configuration:", error);
+      console.error("MediaBar+: failed to save configuration:", error);
     } finally {
       this.saving = false;
       if (this.loaded) this.setSaveEnabled(page, true);
@@ -5685,7 +5689,7 @@ const ConfigPage = {
       try {
         await this.saveConfiguration(page, { processResult: false });
       } catch (error) {
-        console.error("MediaBar: failed to save before testing:", error);
+        console.error("MediaBar+: failed to save before testing:", error);
         this.setTestStatus(page, "Connection failed.", "error");
         return;
       }
@@ -5694,12 +5698,12 @@ const ConfigPage = {
       try {
         result = await window.ApiClient.ajax({
           type: "POST",
-          url: window.ApiClient.getUrl("MediaBar/Trending/Refresh"),
+          url: window.ApiClient.getUrl("MediaBarPlus/Trending/Refresh"),
           contentType: "application/json",
           dataType: "json",
         });
       } catch (error) {
-        console.error("MediaBar: failed to test the Seerr connection:", error);
+        console.error("MediaBar+: failed to test the Seerr connection:", error);
         this.setTestStatus(page, "Connection failed.", "error");
         return;
       }
@@ -5778,7 +5782,7 @@ const ConfigPage = {
     document.addEventListener(
       "viewshow",
       (event) => {
-        if (event.target && event.target.id === "mediaBarConfigurationPage") {
+        if (event.target && event.target.id === "mediaBarPlusConfigurationPage") {
           this.refresh();
         }
       },
@@ -5787,7 +5791,7 @@ const ConfigPage = {
     document.addEventListener(
       "pageshow",
       (event) => {
-        if (event.target && event.target.id === "mediaBarConfigurationPage") {
+        if (event.target && event.target.id === "mediaBarPlusConfigurationPage") {
           this.refresh();
         }
       },

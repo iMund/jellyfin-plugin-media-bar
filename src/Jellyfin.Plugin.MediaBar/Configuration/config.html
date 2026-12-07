@@ -1,12 +1,12 @@
 ﻿<!DOCTYPE html>
 <html lang="en">
 <head>
-    <title>Media Bar</title>
+    <title>Media Bar+</title>
 </head>
 <body>
-<div data-role="page" id="mediaBarConfigurationPage" class="page type-interior pluginConfigurationPage fullWidthContent">
+<div data-role="page" id="mediaBarPlusConfigurationPage" class="page type-interior pluginConfigurationPage fullWidthContent">
     <style>
-        #mediaBarConfigurationPage {
+        #mediaBarPlusConfigurationPage {
             --mb-bg: #101010;
             --mb-title: #f0f6fc;
             --mb-text: rgba(255, 255, 255, 0.8);
@@ -22,12 +22,12 @@
             color-scheme: dark;
         }
 
-        #mediaBarConfigurationPage,
-        #mediaBarConfigurationPage * {
+        #mediaBarPlusConfigurationPage,
+        #mediaBarPlusConfigurationPage * {
             box-sizing: border-box;
         }
 
-        #mediaBarConfigurationPage .mediaBarPage {
+        #mediaBarPlusConfigurationPage .mediaBarPage {
             max-width: 1200px;
             margin: 0 auto;
             padding: 24px 20px 80px;
@@ -38,25 +38,25 @@
             -webkit-font-smoothing: antialiased;
         }
 
-        #mediaBarConfigurationPage a {
+        #mediaBarPlusConfigurationPage a {
             color: var(--mb-accent);
         }
 
-        #mediaBarConfigurationPage code {
+        #mediaBarPlusConfigurationPage code {
             padding: 1px 4px;
             border-radius: 4px;
             background: rgba(255, 255, 255, 0.06);
             font-size: 0.85em;
         }
 
-        #mediaBarConfigurationPage .mediaBarHead {
+        #mediaBarPlusConfigurationPage .mediaBarHead {
             display: flex;
             align-items: flex-start;
             gap: 16px;
             margin: 4px 2px 18px;
         }
 
-        #mediaBarConfigurationPage .mediaBarTitle {
+        #mediaBarPlusConfigurationPage .mediaBarTitle {
             margin: 0 0 4px;
             font-size: 1.6em;
             line-height: 1.2;
@@ -64,14 +64,28 @@
             color: var(--mb-title);
         }
 
-        #mediaBarConfigurationPage .mediaBarLead {
+        #mediaBarPlusConfigurationPage .mediaBarLead {
             max-width: 70ch;
             margin: 0;
             line-height: 1.5;
             opacity: 0.72;
         }
 
-        #mediaBarConfigurationPage .mediaBarHelp {
+        #mediaBarPlusConfigurationPage .mediaBarWarning {
+            margin: 0 2px 18px;
+            padding: 12px 14px;
+            border: 1px solid rgba(255, 180, 80, 0.45);
+            border-radius: 10px;
+            background: rgba(255, 180, 80, 0.12);
+            color: var(--mb-title);
+            line-height: 1.45;
+        }
+
+        #mediaBarPlusConfigurationPage .mediaBarWarning strong {
+            color: #ffc46b;
+        }
+
+        #mediaBarPlusConfigurationPage .mediaBarHelp {
             display: inline-flex;
             align-items: center;
             gap: 7px;
@@ -86,25 +100,25 @@
             white-space: nowrap;
         }
 
-        #mediaBarConfigurationPage .mediaBarHelp:hover {
+        #mediaBarPlusConfigurationPage .mediaBarHelp:hover {
             background: rgba(255, 255, 255, 0.09);
         }
 
-        #mediaBarConfigurationPage .mediaBarHelp svg {
+        #mediaBarPlusConfigurationPage .mediaBarHelp svg {
             width: 18px;
             height: 18px;
             fill: currentColor;
             opacity: 0.7;
         }
 
-        #mediaBarConfigurationPage .mediaBarShell {
+        #mediaBarPlusConfigurationPage .mediaBarShell {
             display: flex;
             align-items: flex-start;
             gap: 18px;
             margin-top: 1em;
         }
 
-        #mediaBarConfigurationPage .mediaBarNav {
+        #mediaBarPlusConfigurationPage .mediaBarNav {
             position: sticky;
             top: 16px;
             display: flex;
@@ -117,14 +131,14 @@
             background: var(--mb-panel);
         }
 
-        #mediaBarConfigurationPage .mediaBarBrand {
+        #mediaBarPlusConfigurationPage .mediaBarBrand {
             display: flex;
             align-items: center;
             gap: 11px;
             padding: 6px 8px 16px;
         }
 
-        #mediaBarConfigurationPage .mediaBarBrandMark {
+        #mediaBarPlusConfigurationPage .mediaBarBrandMark {
             display: flex;
             flex-shrink: 0;
             align-items: center;
@@ -137,19 +151,19 @@
             color: var(--mb-brand);
         }
 
-        #mediaBarConfigurationPage .mediaBarBrandMark svg {
+        #mediaBarPlusConfigurationPage .mediaBarBrandMark svg {
             width: 30px;
             height: 24px;
         }
 
-        #mediaBarConfigurationPage .mediaBarBrandName {
+        #mediaBarPlusConfigurationPage .mediaBarBrandName {
             color: var(--mb-title);
             font-size: 1.2em;
             font-weight: 600;
             line-height: 1.2;
         }
 
-        #mediaBarConfigurationPage .mediaBarNavItem {
+        #mediaBarPlusConfigurationPage .mediaBarNavItem {
             display: flex;
             align-items: center;
             gap: 13px;
@@ -166,43 +180,43 @@
             transition: background 0.15s ease;
         }
 
-        #mediaBarConfigurationPage .mediaBarNavItem:hover {
+        #mediaBarPlusConfigurationPage .mediaBarNavItem:hover {
             background: rgba(255, 255, 255, 0.05);
         }
 
-        #mediaBarConfigurationPage .mediaBarNavItem.is-active {
+        #mediaBarPlusConfigurationPage .mediaBarNavItem.is-active {
             background: rgba(0, 164, 220, 0.14);
             box-shadow: inset 2px 0 0 var(--mb-accent);
         }
 
-        #mediaBarConfigurationPage .mediaBarNavIcon {
+        #mediaBarPlusConfigurationPage .mediaBarNavIcon {
             flex-shrink: 0;
             width: 23px;
             height: 23px;
             fill: rgba(255, 255, 255, 0.6);
         }
 
-        #mediaBarConfigurationPage .mediaBarNavItem.is-active .mediaBarNavIcon {
+        #mediaBarPlusConfigurationPage .mediaBarNavItem.is-active .mediaBarNavIcon {
             fill: var(--mb-accent-soft);
         }
 
-        #mediaBarConfigurationPage .mediaBarNavText {
+        #mediaBarPlusConfigurationPage .mediaBarNavText {
             display: flex;
             flex-direction: column;
             min-width: 0;
         }
 
-        #mediaBarConfigurationPage .mediaBarNavLabel {
+        #mediaBarPlusConfigurationPage .mediaBarNavLabel {
             color: rgba(255, 255, 255, 0.86);
             font-size: 1.02em;
             line-height: 1.3;
         }
 
-        #mediaBarConfigurationPage .mediaBarNavItem.is-active .mediaBarNavLabel {
+        #mediaBarPlusConfigurationPage .mediaBarNavItem.is-active .mediaBarNavLabel {
             color: var(--mb-title);
         }
 
-        #mediaBarConfigurationPage .mediaBarNavSub {
+        #mediaBarPlusConfigurationPage .mediaBarNavSub {
             overflow: hidden;
             color: rgba(255, 255, 255, 0.4);
             font-size: 0.82em;
@@ -211,16 +225,16 @@
             white-space: nowrap;
         }
 
-        #mediaBarConfigurationPage .mediaBarMain {
+        #mediaBarPlusConfigurationPage .mediaBarMain {
             flex: 1 1 auto;
             min-width: 0;
         }
 
-        #mediaBarConfigurationPage .mediaBarPanel {
+        #mediaBarPlusConfigurationPage .mediaBarPanel {
             display: none;
         }
 
-        #mediaBarConfigurationPage .mediaBarPanel.is-active {
+        #mediaBarPlusConfigurationPage .mediaBarPanel.is-active {
             display: block;
             animation: mediaBarFade 0.18s ease;
         }
@@ -230,7 +244,7 @@
             to { opacity: 1; transform: none; }
         }
 
-        #mediaBarConfigurationPage .mediaBarCard {
+        #mediaBarPlusConfigurationPage .mediaBarCard {
             margin: 0 0 16px;
             padding: 4px 22px 20px;
             border: 1px solid var(--mb-border);
@@ -238,35 +252,35 @@
             background: var(--mb-panel);
         }
 
-        #mediaBarConfigurationPage .mediaBarCardTitle {
+        #mediaBarPlusConfigurationPage .mediaBarCardTitle {
             margin: 18px 0 14px;
             color: var(--mb-title);
             font-size: 1.12em;
             font-weight: 600;
         }
 
-        #mediaBarConfigurationPage .mediaBarCardLead {
+        #mediaBarPlusConfigurationPage .mediaBarCardLead {
             max-width: 70ch;
             margin: -4px 0 18px;
             color: var(--mb-muted);
             line-height: 1.5;
         }
 
-        #mediaBarConfigurationPage .mediaBarField {
+        #mediaBarPlusConfigurationPage .mediaBarField {
             margin-bottom: 1.8em;
         }
 
-        #mediaBarConfigurationPage .mediaBarLabel {
+        #mediaBarPlusConfigurationPage .mediaBarLabel {
             display: block;
             margin-bottom: 0.35em;
             color: var(--mb-label);
         }
 
-        #mediaBarConfigurationPage .mediaBarField input[type="text"],
-        #mediaBarConfigurationPage .mediaBarField input[type="url"],
-        #mediaBarConfigurationPage .mediaBarField input[type="password"],
-        #mediaBarConfigurationPage .mediaBarField input[type="number"],
-        #mediaBarConfigurationPage .mediaBarField select {
+        #mediaBarPlusConfigurationPage .mediaBarField input[type="text"],
+        #mediaBarPlusConfigurationPage .mediaBarField input[type="url"],
+        #mediaBarPlusConfigurationPage .mediaBarField input[type="password"],
+        #mediaBarPlusConfigurationPage .mediaBarField input[type="number"],
+        #mediaBarPlusConfigurationPage .mediaBarField select {
             display: block;
             width: 100%;
             max-width: 720px;
@@ -283,11 +297,11 @@
             -webkit-appearance: none;
         }
 
-        #mediaBarConfigurationPage .mediaBarField input[type="number"] {
+        #mediaBarPlusConfigurationPage .mediaBarField input[type="number"] {
             max-width: 160px;
         }
 
-        #mediaBarConfigurationPage .mediaBarField select {
+        #mediaBarPlusConfigurationPage .mediaBarField select {
             padding-right: 2.2em;
             background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ffffff'%3E%3Cpath d='M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z'/%3E%3C/svg%3E");
             background-repeat: no-repeat;
@@ -295,12 +309,12 @@
             background-size: 1.5em;
         }
 
-        #mediaBarConfigurationPage .mediaBarField input:focus,
-        #mediaBarConfigurationPage .mediaBarField select:focus {
+        #mediaBarPlusConfigurationPage .mediaBarField input:focus,
+        #mediaBarPlusConfigurationPage .mediaBarField select:focus {
             border-color: var(--mb-accent);
         }
 
-        #mediaBarConfigurationPage .mediaBarHint {
+        #mediaBarPlusConfigurationPage .mediaBarHint {
             max-width: 720px;
             margin-top: 0.35em;
             color: var(--mb-muted);
@@ -308,27 +322,27 @@
             line-height: 1.5;
         }
 
-        #mediaBarConfigurationPage .mediaBarSwitchRow {
+        #mediaBarPlusConfigurationPage .mediaBarSwitchRow {
             display: flex;
             align-items: flex-start;
             gap: 16px;
             margin-bottom: 1.8em;
         }
 
-        #mediaBarConfigurationPage .mediaBarSwitchText {
+        #mediaBarPlusConfigurationPage .mediaBarSwitchText {
             flex: 1 1 auto;
             min-width: 0;
         }
 
-        #mediaBarConfigurationPage .mediaBarSwitchTitle {
+        #mediaBarPlusConfigurationPage .mediaBarSwitchTitle {
             color: var(--mb-text);
         }
 
-        #mediaBarConfigurationPage .mediaBarSwitchText .mediaBarHint {
+        #mediaBarPlusConfigurationPage .mediaBarSwitchText .mediaBarHint {
             margin-top: 0.2em;
         }
 
-        #mediaBarConfigurationPage input[type="checkbox"][data-id] {
+        #mediaBarPlusConfigurationPage input[type="checkbox"][data-id] {
             position: relative;
             flex-shrink: 0;
             width: 44px;
@@ -344,7 +358,7 @@
             transition: background 0.15s ease;
         }
 
-        #mediaBarConfigurationPage input[type="checkbox"][data-id]::after {
+        #mediaBarPlusConfigurationPage input[type="checkbox"][data-id]::after {
             position: absolute;
             top: 3px;
             left: 3px;
@@ -356,33 +370,33 @@
             transition: transform 0.15s ease;
         }
 
-        #mediaBarConfigurationPage input[type="checkbox"][data-id]:checked {
+        #mediaBarPlusConfigurationPage input[type="checkbox"][data-id]:checked {
             background: var(--mb-accent);
         }
 
-        #mediaBarConfigurationPage input[type="checkbox"][data-id]:checked::after {
+        #mediaBarPlusConfigurationPage input[type="checkbox"][data-id]:checked::after {
             transform: translateX(20px);
         }
 
-        #mediaBarConfigurationPage input[type="checkbox"][data-id]:focus-visible {
+        #mediaBarPlusConfigurationPage input[type="checkbox"][data-id]:focus-visible {
             box-shadow: 0 0 0 2px var(--mb-accent-soft);
         }
 
-        #mediaBarConfigurationPage .mediaBarRow2 {
+        #mediaBarPlusConfigurationPage .mediaBarRow2 {
             display: grid;
             grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
             gap: 0 28px;
         }
 
-        #mediaBarConfigurationPage .mediaBarRow2 .mediaBarField {
+        #mediaBarPlusConfigurationPage .mediaBarRow2 .mediaBarField {
             min-width: 0;
         }
 
-        #mediaBarConfigurationPage .mediaBarRow2 input[type="number"] {
+        #mediaBarPlusConfigurationPage .mediaBarRow2 input[type="number"] {
             max-width: 100%;
         }
 
-        #mediaBarConfigurationPage .mediaBarTestRow {
+        #mediaBarPlusConfigurationPage .mediaBarTestRow {
             display: flex;
             flex-wrap: wrap;
             align-items: center;
@@ -390,7 +404,7 @@
             margin: 0 0 14px;
         }
 
-        #mediaBarConfigurationPage .mediaBarButton {
+        #mediaBarPlusConfigurationPage .mediaBarButton {
             display: inline-flex;
             align-items: center;
             justify-content: center;
@@ -407,26 +421,26 @@
             cursor: pointer;
         }
 
-        #mediaBarConfigurationPage .mediaBarButton:hover {
+        #mediaBarPlusConfigurationPage .mediaBarButton:hover {
             background: #3a3a3a;
         }
 
-        #mediaBarConfigurationPage .mediaBarButton:disabled {
+        #mediaBarPlusConfigurationPage .mediaBarButton:disabled {
             opacity: 0.5;
             cursor: default;
         }
 
-        #mediaBarConfigurationPage .mediaBarButtonPrimary {
+        #mediaBarPlusConfigurationPage .mediaBarButtonPrimary {
             border-color: var(--mb-accent);
             background: var(--mb-accent);
             color: #fff;
         }
 
-        #mediaBarConfigurationPage .mediaBarButtonPrimary:hover {
+        #mediaBarPlusConfigurationPage .mediaBarButtonPrimary:hover {
             background: #0cb0e8;
         }
 
-        #mediaBarConfigurationPage .mediaBarTestStatus {
+        #mediaBarPlusConfigurationPage .mediaBarTestStatus {
             display: flex;
             align-items: center;
             gap: 8px;
@@ -434,7 +448,7 @@
             font-size: 0.92em;
         }
 
-        #mediaBarConfigurationPage .mediaBarTestStatus::before {
+        #mediaBarPlusConfigurationPage .mediaBarTestStatus::before {
             width: 8px;
             height: 8px;
             border-radius: 50%;
@@ -442,19 +456,19 @@
             content: "";
         }
 
-        #mediaBarConfigurationPage .mediaBarTestStatus[data-state="ok"] {
+        #mediaBarPlusConfigurationPage .mediaBarTestStatus[data-state="ok"] {
             color: var(--mb-ok);
         }
 
-        #mediaBarConfigurationPage .mediaBarTestStatus[data-state="pending"] {
+        #mediaBarPlusConfigurationPage .mediaBarTestStatus[data-state="pending"] {
             color: var(--mb-accent-soft);
         }
 
-        #mediaBarConfigurationPage .mediaBarTestStatus[data-state="error"] {
+        #mediaBarPlusConfigurationPage .mediaBarTestStatus[data-state="error"] {
             color: #ff8a8a;
         }
 
-        #mediaBarConfigurationPage .mediaBarSaveBar {
+        #mediaBarPlusConfigurationPage .mediaBarSaveBar {
             position: sticky;
             bottom: 0;
             z-index: 5;
@@ -471,16 +485,16 @@
             backdrop-filter: blur(8px);
         }
 
-        #mediaBarConfigurationPage .mediaBarSaveBar .mediaBarButtonPrimary {
+        #mediaBarPlusConfigurationPage .mediaBarSaveBar .mediaBarButtonPrimary {
             min-width: 110px;
         }
 
         @media (max-width: 800px) {
-            #mediaBarConfigurationPage .mediaBarShell {
+            #mediaBarPlusConfigurationPage .mediaBarShell {
                 flex-direction: column;
             }
 
-            #mediaBarConfigurationPage .mediaBarNav {
+            #mediaBarPlusConfigurationPage .mediaBarNav {
                 position: static;
                 flex: 0 0 auto;
                 flex-direction: row;
@@ -489,12 +503,12 @@
                 gap: 6px;
             }
 
-            #mediaBarConfigurationPage .mediaBarBrand,
-            #mediaBarConfigurationPage .mediaBarNavSub {
+            #mediaBarPlusConfigurationPage .mediaBarBrand,
+            #mediaBarPlusConfigurationPage .mediaBarNavSub {
                 display: none;
             }
 
-            #mediaBarConfigurationPage .mediaBarNavItem {
+            #mediaBarPlusConfigurationPage .mediaBarNavItem {
                 flex-direction: column;
                 align-items: center;
                 gap: 4px;
@@ -503,19 +517,19 @@
                 text-align: center;
             }
 
-            #mediaBarConfigurationPage .mediaBarNavItem.is-active {
+            #mediaBarPlusConfigurationPage .mediaBarNavItem.is-active {
                 box-shadow: inset 0 -2px 0 var(--mb-accent);
             }
 
-            #mediaBarConfigurationPage .mediaBarRow2 {
+            #mediaBarPlusConfigurationPage .mediaBarRow2 {
                 grid-template-columns: 1fr;
             }
 
-            #mediaBarConfigurationPage .mediaBarHead {
+            #mediaBarPlusConfigurationPage .mediaBarHead {
                 flex-direction: column;
             }
 
-            #mediaBarConfigurationPage .mediaBarHelp {
+            #mediaBarPlusConfigurationPage .mediaBarHelp {
                 margin-left: 0;
             }
         }
@@ -526,17 +540,21 @@
             <form class="mediaBarConfigurationForm">
                 <div class="mediaBarHead">
                     <div>
-                        <h1 class="mediaBarTitle">Media Bar settings</h1>
+                        <h1 class="mediaBarTitle">Media Bar+ settings</h1>
                         <p class="mediaBarLead">Slideshow for the Jellyfin home page. Choose the source, tune the slides and connect Seerr for the trending row.</p>
                     </div>
-                    <a class="mediaBarHelp" target="_blank" rel="noreferrer" href="https://github.com/IAmParadox27/jellyfin-plugin-media-bar">
+                    <a class="mediaBarHelp" target="_blank" rel="noreferrer" href="https://github.com/iMund/jellyfin-plugin-media-bar">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z"/></svg>
                         <span>Help</span>
                     </a>
                 </div>
 
+                <div id="originalMediaBarWarning" class="mediaBarWarning" role="alert" hidden>
+                    The original <strong>Media Bar</strong> plugin is still installed. Uninstall it before using Media Bar+; both change the Jellyfin home screen.
+                </div>
+
                 <div class="mediaBarShell">
-                    <nav class="mediaBarNav" aria-label="Media Bar settings sections">
+                    <nav class="mediaBarNav" aria-label="Media Bar+ settings sections">
                         <div class="mediaBarBrand">
                             <span class="mediaBarBrandMark">
                                 <svg viewBox="0 0 72 56" aria-hidden="true">
@@ -547,7 +565,7 @@
                                     </g>
                                 </svg>
                             </span>
-                            <span class="mediaBarBrandName">Media Bar</span>
+                            <span class="mediaBarBrandName">Media Bar+</span>
                         </div>
 
                         <button type="button" class="mediaBarNavItem is-active" data-tab="general">
@@ -677,7 +695,7 @@
                                     <div class="mediaBarField">
                                         <label class="mediaBarLabel" for="numMaxPlotLength">Max Plot Length</label>
                                         <input id="numMaxPlotLength" data-id="numMaxPlotLength" type="number" />
-                                        <div class="mediaBarHint">How many words should be displayed for the plot on the Media Bar? (set to -1 to use default value)</div>
+                                        <div class="mediaBarHint">How many words should be displayed for the plot on the Media Bar+? (set to -1 to use default value)</div>
                                     </div>
                                 </div>
                                 <div class="mediaBarSwitchRow">

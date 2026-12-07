@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
         <JellyfinVersion>12.0.0</JellyfinVersion>
@@ -11,6 +11,8 @@
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
         <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+        <AssemblyName>Jellyfin.Plugin.MediaBarPlus</AssemblyName>
+        <RootNamespace>Jellyfin.Plugin.MediaBarPlus</RootNamespace>
         <Version>3.1.0.0</Version>
     </PropertyGroup>
 
@@ -40,7 +42,7 @@
     
     <Target Name="GenerateAssemblyMetadata_JellyfinVersion" BeforeTargets="BeforeCompile">
         <ItemGroup>
-            <AssemblyAttribute Include="Jellyfin.Plugin.MediaBar.Attributes.JellyfinVersionAttribute">
+            <AssemblyAttribute Include="Jellyfin.Plugin.MediaBarPlus.Attributes.JellyfinVersionAttribute">
                 <_Parameter1>$(JellyfinVersion)</_Parameter1>
             </AssemblyAttribute>
         </ItemGroup>
@@ -62,9 +64,9 @@
     <ItemGroup>
         <None Include="..\..\README.md" />
         <None Include="..\logo.png" CopyToOutputDirectory="Always" />
-        <!-- Served by MediaBarController at /MediaBar/slideshowpure.{js,css} -->
-        <EmbeddedResource Include="..\..\slideshowpure.js" LogicalName="Jellyfin.Plugin.MediaBar.Inject.slideshowpure.js" />
-        <EmbeddedResource Include="..\..\slideshowpure.css" LogicalName="Jellyfin.Plugin.MediaBar.Inject.slideshowpure.css" />
+        <!-- Served by MediaBarController at /MediaBarPlus/slideshowpure.{js,css} -->
+        <EmbeddedResource Include="..\..\slideshowpure.js" LogicalName="Jellyfin.Plugin.MediaBarPlus.Inject.slideshowpure.js" />
+        <EmbeddedResource Include="..\..\slideshowpure.css" LogicalName="Jellyfin.Plugin.MediaBarPlus.Inject.slideshowpure.css" />
     </ItemGroup>
 
     <Target Name="PostBuild" AfterTargets="PostBuildEvent" Condition="Exists('C:\ProgramData\Jellyfin\Server_10_11\plugins\MediaBar')">

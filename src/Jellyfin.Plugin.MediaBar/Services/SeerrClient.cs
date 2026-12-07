@@ -1,11 +1,11 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
-using Jellyfin.Plugin.MediaBar.Configuration;
-using Jellyfin.Plugin.MediaBar.Model;
+using Jellyfin.Plugin.MediaBarPlus.Configuration;
+using Jellyfin.Plugin.MediaBarPlus.Model;
 using Microsoft.Extensions.Logging;
 
-namespace Jellyfin.Plugin.MediaBar.Services
+namespace Jellyfin.Plugin.MediaBarPlus.Services
 {
     public static class TrendingUrlBuilder
     {

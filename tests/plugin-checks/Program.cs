@@ -7,13 +7,22 @@ using System.Reflection.PortableExecutable;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
-using Jellyfin.Plugin.MediaBar;
-using Jellyfin.Plugin.MediaBar.Configuration;
-using Jellyfin.Plugin.MediaBar.Controllers;
-using Jellyfin.Plugin.MediaBar.Helpers;
-using Jellyfin.Plugin.MediaBar.Model;
-using Jellyfin.Plugin.MediaBar.Services;
+using Jellyfin.Plugin.MediaBarPlus;
+using Jellyfin.Plugin.MediaBarPlus.Configuration;
+using Jellyfin.Plugin.MediaBarPlus.Controllers;
+using Jellyfin.Plugin.MediaBarPlus.Helpers;
+using Jellyfin.Plugin.MediaBarPlus.Model;
+using Jellyfin.Plugin.MediaBarPlus.Services;
+using Jellyfin.Database.Implementations.Entities;
+using MediaBrowser.Common.Plugins;
+using MediaBrowser.Common.Configuration;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Plugins;
+using MediaBrowser.Model.Serialization;
 using MediaBrowser.Common.Api;
+using System.Xml.Serialization;
 using MediaBrowser.Model.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -111,7 +120,7 @@ string html = TransformationPatches.BuildIndexHtml(
     Contents,
     Template,
     config,
-    "../MediaBar",
+    "../MediaBarPlus",
     "3.0.4.0");
 
 Check("injeta antes de </head>", html.IndexOf("slideshowpure.js", StringComparison.Ordinal) <
@@ -121,7 +130,7 @@ Check("um só </head>", Count(html, "</head>") == 1, Count(html, "</head>").ToSt
 Check("um só link", Count(html, "slideshowpure.css") == 1);
 Check("um só script", Count(html, "slideshowpure.js") == 1);
 Check("versão na URL", html.Contains("slideshowpure.js?v=3.0.4.0", StringComparison.Ordinal));
-Check("base embutida", html.Contains("../MediaBar/slideshowpure.js", StringComparison.Ordinal));
+Check("base embutida", html.Contains("../MediaBarPlus/slideshowpure.js", StringComparison.Ordinal));
 Check("sem placeholders do template",
     !html.Contains("{{WebConfigJson}}", StringComparison.Ordinal) &&
     !html.Contains("{{CssLink}}", StringComparison.Ordinal) &&
@@ -165,7 +174,7 @@ string disabledHtml = TransformationPatches.BuildIndexHtml(
     Contents,
     Template,
     disabledConfig,
-    "../MediaBar",
+    "../MediaBarPlus",
     "3.0.4.0");
 
 Check("desabilitado ainda injeta o script",
@@ -196,17 +205,17 @@ var cdnConfig = new PluginConfiguration
 };
 
 Check("12.4 ignora CDN",
-    TransformationPatches.ResolveAssetBaseUrl(cdnConfig, "12.4.0") == "../MediaBar");
+    TransformationPatches.ResolveAssetBaseUrl(cdnConfig, "12.4.0") == "../MediaBarPlus");
 Check("10.11 mantém CDN",
     TransformationPatches.ResolveAssetBaseUrl(cdnConfig, "10.11.9") ==
     "https://cdn.jsdelivr.net/gh/IAmParadox27/jellyfin-plugin-media-bar@2.4.12.0");
 
 var embeddedConfig = new PluginConfiguration { VersionString = "embedded" };
 Check("10.11 embutido",
-    TransformationPatches.ResolveAssetBaseUrl(embeddedConfig, "10.11.9") == "../MediaBar");
+    TransformationPatches.ResolveAssetBaseUrl(embeddedConfig, "10.11.9") == "../MediaBarPlus");
 
 Check("sem </head> devolve original",
-    TransformationPatches.BuildIndexHtml("<html></html>", Template, config, "../MediaBar", "1") ==
+    TransformationPatches.BuildIndexHtml("<html></html>", Template, config, "../MediaBarPlus", "1") ==
     "<html></html>");
 
 var nullVersionConfig = new PluginConfiguration { VersionString = null! };
@@ -220,7 +229,7 @@ catch (Exception ex)
     nullVersionResult = "EXC:" + ex.GetType().Name;
 }
 
-Check("versao nula usa embutido", nullVersionResult == "../MediaBar", nullVersionResult);
+Check("versao nula usa embutido", nullVersionResult == "../MediaBarPlus", nullVersionResult);
 
 var injectionVersionConfig = new PluginConfiguration
 {
@@ -228,7 +237,7 @@ var injectionVersionConfig = new PluginConfiguration
     AllowUnpinnedRefs = true,
 };
 Check("versao com aspas usa embutido",
-    TransformationPatches.ResolveAssetBaseUrl(injectionVersionConfig, "10.11.9") == "../MediaBar");
+    TransformationPatches.ResolveAssetBaseUrl(injectionVersionConfig, "10.11.9") == "../MediaBarPlus");
 
 var branchConfig = new PluginConfiguration
 {
@@ -262,10 +271,107 @@ Check("etag curinga responde 304", IsNotModified(CallGetFile("*", out _)));
 Check("etag diferente responde 200", !IsNotModified(CallGetFile("\"outro\"", out _)));
 Check("etag vazio responde 200", !IsNotModified(CallGetFile("", out _)));
 
+Check("usuario vazio nao e aceito",
+    MediaBarController.ParseUserId(Guid.Empty.ToString("D")) is null);
+Guid validUserId = Guid.NewGuid();
+Check("usuario valido e aceito",
+    MediaBarController.ParseUserId(validUserId.ToString("D")) == validUserId);
+Check("claim ausente nao e aceito",
+    MediaBarController.ParseUserId(null) is null);
+Check("claim invalido nao e aceito",
+    MediaBarController.ParseUserId("nao-e-guid") is null);
+
+Guid mediaBarPlusId = Guid.Parse("9d98372c-f86d-4053-b058-403201e4484b");
+Guid originalMediaBarId = Guid.Parse("08f615ea-2107-4f04-89cc-091035f54448");
+{
+    IApplicationPaths pluginPaths = DispatchProxy.Create<IApplicationPaths, FakeApplicationPaths>();
+    var paths = (FakeApplicationPaths)(object)pluginPaths;
+    paths.PluginsPath = Path.Combine(Path.GetTempPath(), "mediabar-plugin-test");
+    paths.PluginConfigurationsPath =
+        Path.Combine(Path.GetTempPath(), "mediabar-plugin-test-config");
+
+    IPluginManager installed = DispatchProxy.Create<IPluginManager, FakePluginManager>();
+    ((FakePluginManager)(object)installed).InstalledId = originalMediaBarId;
+    IPluginManager missing = DispatchProxy.Create<IPluginManager, FakePluginManager>();
+    ((FakePluginManager)(object)missing).InstalledId = mediaBarPlusId;
+
+    var services = new ServiceCollection();
+    services.AddSingleton(installed);
+    IXmlSerializer xmlSerializer = DispatchProxy.Create<IXmlSerializer, FakeXmlSerializer>();
+    var plugin = new MediaBarPlugin(
+        pluginPaths,
+        xmlSerializer,
+        services.BuildServiceProvider());
+
+    Check("plugin tem o guid novo", plugin.Id == mediaBarPlusId, plugin.Id.ToString("D"));
+    Check("plugin se chama media bar plus", plugin.Name == "Media Bar+", plugin.Name);
+    Check("guid antigo fica para deteccao",
+        MediaBarPlugin.OriginalMediaBarPluginId == originalMediaBarId,
+        MediaBarPlugin.OriginalMediaBarPluginId.ToString("D"));
+
+    Assembly pluginAssembly = typeof(MediaBarPlugin).Assembly;
+    Check("assembly do plugin tem o nome novo",
+        pluginAssembly.GetName().Name == "Jellyfin.Plugin.MediaBarPlus",
+        pluginAssembly.GetName().Name);
+    Check("assembly do plugin tem a versao",
+        pluginAssembly.GetName().Version?.ToString() == "3.1.0.0",
+        pluginAssembly.GetName().Version?.ToString());
+    Check("assembly do plugin tem o titulo novo",
+        pluginAssembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title == "Media Bar+",
+        pluginAssembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title);
+    Check("assembly do plugin tem o produto novo",
+        pluginAssembly.GetCustomAttribute<AssemblyProductAttribute>()?.Product == "Media Bar+",
+        pluginAssembly.GetCustomAttribute<AssemblyProductAttribute>()?.Product);
+    Check("assembly do plugin credita o dono",
+        pluginAssembly.GetCustomAttribute<AssemblyCompanyAttribute>()?.Company == "iMund",
+        pluginAssembly.GetCustomAttribute<AssemblyCompanyAttribute>()?.Company);
+    Check("assembly do plugin credita os autores originais",
+        pluginAssembly.GetCustomAttribute<AssemblyDescriptionAttribute>()?.Description?.Contains(
+            "MakD and IAmParadox27",
+            StringComparison.Ordinal) == true);
+
+    PluginPageInfo page = plugin.GetPages().Single();
+    Check("pagina de configuracao usa o nome novo",
+        page.Name == "Media Bar+",
+        page.Name);
+    Check("pagina de configuracao mantem o recurso",
+        page.EmbeddedResourcePath == "Jellyfin.Plugin.MediaBarPlus.Configuration.config.html",
+        page.EmbeddedResourcePath);
+
+    Check("detecta o media bar original instalado",
+        MediaBarPlugin.IsOriginalMediaBarInstalled(installed));
+    Check("nao confunde o proprio plugin com o original",
+        !MediaBarPlugin.IsOriginalMediaBarInstalled(missing));
+
+    plugin.RefreshOriginalWarning(installed);
+    Check("configuracao avisa o original instalado",
+        plugin.Configuration.WebConfig.OriginalMediaBarInstalled);
+    plugin.RefreshOriginalWarning(missing);
+    Check("configuracao sem o original nao avisa",
+        !plugin.Configuration.WebConfig.OriginalMediaBarInstalled);
+
+    plugin.UpdateConfiguration(new PluginConfiguration());
+    Check("save reaplica o aviso do original",
+        plugin.Configuration.WebConfig.OriginalMediaBarInstalled);
+
+    var serializer = new XmlSerializer(typeof(WebConfig));
+    using var xml = new StringWriter();
+    serializer.Serialize(xml, new WebConfig { OriginalMediaBarInstalled = true });
+    Check("aviso do original nao vai para o xml",
+        !xml.ToString().Contains("OriginalMediaBarInstalled", StringComparison.Ordinal));
+}
+
 MethodInfo? webConfigMethod = typeof(MediaBarController).GetMethod("GetWebConfig");
 Check("WebConfig exige autenticacao",
     webConfigMethod is not null &&
     webConfigMethod.GetCustomAttributes(true).Any(a => a.GetType().Name == "AuthorizeAttribute"));
+RouteAttribute? controllerRoute = typeof(MediaBarController)
+    .GetCustomAttributes(true)
+    .OfType<RouteAttribute>()
+    .FirstOrDefault();
+Check("rota propria do plugin",
+    controllerRoute?.Template == "MediaBarPlus",
+    controllerRoute?.Template);
 Check("Avatar/List removido",
     typeof(MediaBarController).GetMethod("GetAvatarsList") is null);
 
@@ -368,6 +474,17 @@ Check("hash normaliza paginas fora da faixa",
         "http://seerr:5055",
         "day",
         5,
+        "chave-de-teste"));
+Check("hash da fonte ignora espacos na chave",
+    PluginConfiguration.TrendingSourceHash(
+        "http://seerr:5055",
+        "day",
+        3,
+        " chave-de-teste ") ==
+    PluginConfiguration.TrendingSourceHash(
+        "http://seerr:5055",
+        "day",
+        3,
         "chave-de-teste"));
 
 Check("url do trending",
@@ -669,6 +786,47 @@ Check("cache sem url, chave ou corpo",
     !cacheJson.Contains("http://", StringComparison.Ordinal) &&
     !cacheJson.Contains("chave-de-teste", StringComparison.Ordinal));
 
+{
+    IApplicationPaths cachePaths = DispatchProxy.Create<IApplicationPaths, FakeApplicationPaths>();
+    var cacheFake = (FakeApplicationPaths)(object)cachePaths;
+    cacheFake.DataPath = Path.Combine(
+        Path.GetTempPath(),
+        "mediabar-plus-cache-test-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        var store = new FileTrendingCacheStore(cachePaths);
+        store.Save(new TrendingCache
+        {
+            SourceHash = "hash",
+            UpdatedAt = cacheNow,
+            Items = new List<TrendingItem>
+            {
+                new() { MediaType = "movie", TmdbId = 1, ItemId = "guid-a" },
+            },
+        });
+
+        string expectedCache = Path.Combine(cacheFake.DataPath, "MediaBarPlus", "trending.json");
+        Check("cache do em alta fica na pasta do plugin",
+            File.Exists(expectedCache),
+            expectedCache);
+        Check("cache do em alta nao usa a pasta antiga",
+            !File.Exists(Path.Combine(cacheFake.DataPath, "MediaBar", "trending.json")));
+
+        TrendingCache? loadedCache = store.Load();
+        Check("cache do em alta carrega de volta",
+            loadedCache?.SourceHash == "hash" &&
+            loadedCache.Items.Count == 1 &&
+            loadedCache.Items[0].ItemId == "guid-a");
+    }
+    finally
+    {
+        if (Directory.Exists(cacheFake.DataPath))
+        {
+            Directory.Delete(cacheFake.DataPath, true);
+        }
+    }
+}
+
 var homeConfig = new PluginConfiguration
 {
     TrendingEnabled = true,
@@ -679,7 +837,7 @@ string homeWithTrending = TransformationPatches.BuildIndexHtml(
     Contents,
     Template,
     homeConfig,
-    "../MediaBar",
+    "../MediaBarPlus",
     "3.1.0.0");
 Check("chave do seerr nao vai para a home",
     !homeWithTrending.Contains("chave-de-teste", StringComparison.Ordinal) &&
@@ -1083,6 +1241,55 @@ Check("falha do seerr nao derruba o cache",
     !failed.Reachable && failed.Error == "HTTP 401" && serviceStore.Cache.Items.Count == 1,
     failed.Error ?? "null");
 
+{
+    var movie = new Movie { Id = Guid.NewGuid() };
+    movie.ProviderIds["Tmdb"] = "123";
+    ILibraryManager library = DispatchProxy.Create<ILibraryManager, FakeLibraryManager>();
+    var libraryState = (FakeLibraryManager)(object)library;
+    libraryState.Items.Add(movie);
+    libraryState.VisibleItem = null;
+    IUserManager users = DispatchProxy.Create<IUserManager, FakeUserManager>();
+    var usersState = (FakeUserManager)(object)users;
+    usersState.User = new User("test", "Default", "Default");
+    var lookup = new JellyfinTrendingLibraryLookup(library, users);
+    TrendingResolution hidden = lookup.Resolve(
+        new TrendingItem
+        {
+            MediaType = "movie",
+            TmdbId = 123,
+            ItemId = Guid.NewGuid().ToString("D"),
+        },
+        Guid.NewGuid());
+    Check("busca por tmdb sem visibilidade fica oculta",
+        hidden.Visibility == TrendingVisibility.Hidden && hidden.Item is null);
+    Check("busca por tmdb revalida pelo usuario",
+        libraryState.LastVisibilityCheck == movie.Id,
+        libraryState.LastVisibilityCheck?.ToString() ?? "sem consulta");
+}
+
+{
+    ILibraryManager library = DispatchProxy.Create<ILibraryManager, FakeLibraryManager>();
+    IUserManager users = DispatchProxy.Create<IUserManager, FakeUserManager>();
+    var usersState = (FakeUserManager)(object)users;
+    usersState.User = null;
+    var lookup = new JellyfinTrendingLibraryLookup(library, users);
+    var cached = new TrendingItem
+    {
+        MediaType = "movie",
+        TmdbId = 123,
+        ItemId = Guid.NewGuid().ToString("D"),
+    };
+    Check("usuario desconhecido fica oculto",
+        lookup.Resolve(cached, Guid.NewGuid()).Visibility == TrendingVisibility.Hidden);
+    IUserManager emptyUsers = DispatchProxy.Create<IUserManager, FakeUserManager>();
+    var emptyState = (FakeUserManager)(object)emptyUsers;
+    var emptyLookup = new JellyfinTrendingLibraryLookup(library, emptyUsers);
+    Check("usuario vazio nao consulta o gerenciador",
+        emptyLookup.Resolve(cached, Guid.Empty).Visibility == TrendingVisibility.Hidden &&
+        emptyState.Calls == 0,
+        emptyState.Calls.ToString());
+}
+
 Console.WriteLine(failures == 0 ? "TODOS OS TESTES PASSARAM" : $"{failures} FALHARAM");
 return failures == 0 ? 0 : 1;
 
@@ -1331,6 +1538,141 @@ sealed class MemoryTrendingCacheStore : ITrendingCacheStore
     public TrendingCache? Load() => Cache;
 
     public void Save(TrendingCache cache) => Cache = cache;
+}
+
+public class FakeApplicationPaths : DispatchProxy
+{
+    public string? PluginsPath { get; set; }
+
+    public string? PluginConfigurationsPath { get; set; }
+
+    public string? DataPath { get; set; }
+
+    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+    {
+        ArgumentNullException.ThrowIfNull(targetMethod);
+        if (targetMethod.Name == "get_PluginsPath")
+        {
+            return PluginsPath;
+        }
+
+        if (targetMethod.Name == "get_PluginConfigurationsPath")
+        {
+            return PluginConfigurationsPath;
+        }
+
+        if (targetMethod.Name == "get_DataPath")
+        {
+            return DataPath;
+        }
+
+        if (targetMethod.Name.StartsWith("get_", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        throw new NotImplementedException(targetMethod.Name);
+    }
+}
+
+public class FakeXmlSerializer : DispatchProxy
+{
+    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+    {
+        ArgumentNullException.ThrowIfNull(targetMethod);
+        if (targetMethod.Name == "DeserializeFromFile")
+        {
+            return new PluginConfiguration();
+        }
+
+        if (targetMethod.Name == "SerializeToFile")
+        {
+            return null;
+        }
+
+        throw new NotImplementedException(targetMethod.Name);
+    }
+}
+
+public class FakePluginManager : DispatchProxy
+{
+    public Guid? InstalledId { get; set; }
+
+    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+    {
+        ArgumentNullException.ThrowIfNull(targetMethod);
+        if (targetMethod.Name == "GetPlugin")
+        {
+            Guid id = args is { Length: > 0 } && args[0] is Guid value ? value : Guid.Empty;
+            if (InstalledId == id)
+            {
+                return new LocalPlugin(
+                    "/tmp/mediabar-original",
+                    true,
+                    new PluginManifest
+                    {
+                        Id = id,
+                        Name = "Media Bar",
+                        Version = "3.1.0.0",
+                        Status = PluginStatus.Active,
+                    });
+            }
+
+            return null;
+        }
+
+        throw new NotImplementedException(targetMethod.Name);
+    }
+}
+
+public class FakeLibraryManager : DispatchProxy
+{
+    public List<BaseItem> Items { get; } = new List<BaseItem>();
+
+    public BaseItem? ExistingItem { get; set; }
+
+    public BaseItem? VisibleItem { get; set; }
+
+    public Guid? LastVisibilityCheck { get; private set; }
+
+    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+    {
+        ArgumentNullException.ThrowIfNull(targetMethod);
+        return targetMethod.Name switch
+        {
+            "GetItemList" => Items,
+            "GetItemById" when targetMethod.IsGenericMethod => CheckVisibility(args),
+            "GetItemById" => ExistingItem,
+            _ => throw new NotImplementedException(targetMethod.Name),
+        };
+    }
+
+    private BaseItem? CheckVisibility(object?[]? args)
+    {
+        LastVisibilityCheck = args is { Length: > 0 } && args[0] is Guid id
+            ? id
+            : null;
+        return VisibleItem;
+    }
+}
+
+public class FakeUserManager : DispatchProxy
+{
+    public User? User { get; set; }
+
+    public int Calls { get; private set; }
+
+    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+    {
+        ArgumentNullException.ThrowIfNull(targetMethod);
+        if (targetMethod.Name == "GetUserById")
+        {
+            Calls++;
+            return User;
+        }
+
+        throw new NotImplementedException(targetMethod.Name);
+    }
 }
 
 sealed class FakeLookup : ITrendingLibraryLookup

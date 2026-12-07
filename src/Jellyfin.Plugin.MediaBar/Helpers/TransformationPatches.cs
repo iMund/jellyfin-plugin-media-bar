@@ -1,13 +1,13 @@
-﻿using System.Net;
+using System.Net;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Jellyfin.Extensions;
-using Jellyfin.Plugin.MediaBar.Attributes;
-using Jellyfin.Plugin.MediaBar.Configuration;
-using Jellyfin.Plugin.MediaBar.JellyfinVersionSpecific;
-using Jellyfin.Plugin.MediaBar.Model;
+using Jellyfin.Plugin.MediaBarPlus.Attributes;
+using Jellyfin.Plugin.MediaBarPlus.Configuration;
+using Jellyfin.Plugin.MediaBarPlus.JellyfinVersionSpecific;
+using Jellyfin.Plugin.MediaBarPlus.Model;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
@@ -15,7 +15,7 @@ using MediaBrowser.Controller.Playlists;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
-namespace Jellyfin.Plugin.MediaBar.Helpers
+namespace Jellyfin.Plugin.MediaBarPlus.Helpers
 {
     public static class TransformationPatches
     {
@@ -165,7 +165,7 @@ namespace Jellyfin.Plugin.MediaBar.Helpers
             if (jellyfinVersion.StartsWith("12.", StringComparison.Ordinal))
             {
                 // Jellyfin 12 always serves the copy embedded in the plugin DLL.
-                return "../MediaBar";
+                return "../MediaBarPlus";
             }
 
             string version = config.VersionString?.Trim() ?? string.Empty;
@@ -173,7 +173,7 @@ namespace Jellyfin.Plugin.MediaBar.Helpers
             if (PluginConfiguration.UsesEmbeddedAssets(version, config.AllowUnpinnedRefs))
             {
                 // Relative to /web/ so it resolves when Jellyfin is hosted under a base path
-                return "../MediaBar";
+                return "../MediaBarPlus";
             }
 
             if (string.Equals(version, "latest", StringComparison.OrdinalIgnoreCase))
@@ -184,7 +184,7 @@ namespace Jellyfin.Plugin.MediaBar.Helpers
 
             if (!PluginConfiguration.IsSafeVersionRef(version))
             {
-                return "../MediaBar";
+                return "../MediaBarPlus";
             }
 
             return $"https://cdn.jsdelivr.net/gh/IAmParadox27/jellyfin-plugin-media-bar@{version}";

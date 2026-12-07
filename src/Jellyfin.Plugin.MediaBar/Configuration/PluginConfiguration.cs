@@ -1,9 +1,10 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Xml.Serialization;
 using MediaBrowser.Model.Plugins;
 
-namespace Jellyfin.Plugin.MediaBar.Configuration
+namespace Jellyfin.Plugin.MediaBarPlus.Configuration
 {
     public enum MediaBarState
     {
@@ -185,7 +186,7 @@ namespace Jellyfin.Plugin.MediaBar.Configuration
                 normalizedUrl + "|" +
                 normalizedWindow + "|" +
                 ClampTrendingPages(pages).ToString(CultureInfo.InvariantCulture) + "|" +
-                (apiKey ?? string.Empty);
+                (apiKey ?? string.Empty).Trim();
 
             return Convert.ToHexString(
                 SHA256.HashData(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
@@ -196,6 +197,9 @@ namespace Jellyfin.Plugin.MediaBar.Configuration
 
     public class WebConfig
     {
+        [XmlIgnore]
+        public bool OriginalMediaBarInstalled { get; set; }
+
         public ImageSvgs ImageSvgs { get; set; } = new ImageSvgs();
         
         public int ShuffleInterval { get; set; } = -1;

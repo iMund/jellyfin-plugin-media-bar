@@ -477,3 +477,19 @@ Decisão do dono: publicar contra o Jellyfin 12.0.0 (`targetAbi 12.0.0.0`) para 
 - Produção: `MediaBar_3.0.4.0` movida para `plugins-backup/MediaBar_3.0.4.0-20261207-154237`; `MediaBar_3.1.0.0` extraída com dono `1000:1000`; DLL igual à do zip; `Loaded plugin: Media Bar 3.1.0.0`; `/web/index.html` com `v=3.1.0.0`; JS e CSS 200; `WebConfig`, `Trending` e `Trending/Refresh` anônimos 401; arquivo inexistente 404.
 - Pendente do dono: em produção, abrir a configuração, ligar o Trending, digitar a URL e a chave do Seerr e testar; depois conferir a barra na home logado.
 - O dono acrescentou o crédito aos autores originais no manifest (`170888c`), já em `main`; a versão e o checksum da 3.1.0.0 não mudaram.
+
+## 17. Correção 3.1.0.1 (revisão do backend)
+
+A revisão independente do backend, depois da publicação, encontrou três defeitos. Os três foram confirmados no código e corrigidos:
+
+1. **GUID de item oculto na busca por TMDb.** Quando o GUID do cache deixava de casar e o plugin buscava por TMDb, a consulta filtrava só as bibliotecas do usuário; limite parental, tags e bloqueio por classificação ficavam de fora. Agora todo resultado da busca passa pela mesma revalidação `GetItemById<BaseItem>(id, user)` usada no caminho do GUID; se não for visível, o item fica `Hidden` e o GUID novo não é gravado no cache.
+2. **Usuário vazio.** `GET /MediaBar/Trending` com API key recebia `Jellyfin-UserId` `000...0`, chamava `GetUserById(Guid.Empty)` (que lança no Jellyfin 12.4) e podia devolver 500; se a versão devolvesse `null`, o cache era limpo. Agora `ParseUserId` recusa `Guid.Empty` (401 no endpoint), e `Resolve` com usuário vazio devolve `Hidden` sem consultar o gerenciador e sem tocar no cache. Usuário desconhecido também devolve `Hidden`, nunca `Missing`.
+3. **Hash com espaço na chave.** O refresh gravava o hash da chave trimada, mas a leitura calculava com a chave crua; a barra caía para playlist/biblioteca e o teste dizia conectado. `TrendingSourceHash` agora normaliza a chave com `Trim()`.
+
+Testes de regressão escritos antes das correções e vistos falhar pelo motivo certo; depois das correções a suíte C# passou com 173 verificações. Mutações novas: hash sem trim, usuário vazio no controller, usuário vazio no lookup, usuário nulo voltando a limpar o cache e busca por TMDb sem revalidação.
+
+Verificação final: 53 testes JS, 173 verificações C#, 12 do pacote; 43/43 mutações pegas; carga 10/10 no JS e 10/10 no C# com a CPU ocupada e sem processos sobrando; builds 12.0.0 (net10.0) e 10.11.10 (net9.0) sem avisos. Revisão do diff feita como passada separada (o subagente não abriu por limite do modelo gratuito), sem achado novo. Pacote `3.1.0.1` gerado com `targetAbi 12.0.0.0`, GUID mantido e `owner` igual ao manifest.
+
+Essas correções entram na primeira versão do Media Bar+ (plugin separado, GUID novo); ver `planos/plugin-separado.md`. A versão 3.1.0.1 como fork do original foi descartada em 07/12/2026.
+
+Pendente: commit, push, release e produção com autorização do dono; teste do em alta real com a API key de 68 caracteres do Seerr.

@@ -1,6 +1,6 @@
-﻿using System.Text.Json.Serialization;
+using System.Text.Json.Serialization;
 
-namespace Jellyfin.Plugin.MediaBar.Model
+namespace Jellyfin.Plugin.MediaBarPlus.Model
 {
     public class PatchRequestPayload
     {
