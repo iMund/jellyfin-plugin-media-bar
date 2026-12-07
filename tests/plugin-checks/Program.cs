@@ -1,8 +1,12 @@
+using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Text.Json;
 using Jellyfin.Plugin.MediaBar.Configuration;
+using Jellyfin.Plugin.MediaBar.Controllers;
 using Jellyfin.Plugin.MediaBar.Helpers;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 
 if (args.Length == 2 && args[0] == "--metadata")
 {
@@ -95,7 +99,7 @@ string html = TransformationPatches.BuildIndexHtml(
     Template,
     config,
     "../MediaBar",
-    "3.0.3.0");
+    "3.0.4.0");
 
 Check("injeta antes de </head>", html.IndexOf("slideshowpure.js", StringComparison.Ordinal) <
     html.IndexOf("</head>", StringComparison.Ordinal));
@@ -103,7 +107,7 @@ Check("injeta antes de </head>", html.IndexOf("slideshowpure.js", StringComparis
 Check("um só </head>", Count(html, "</head>") == 1, Count(html, "</head>").ToString());
 Check("um só link", Count(html, "slideshowpure.css") == 1);
 Check("um só script", Count(html, "slideshowpure.js") == 1);
-Check("versão na URL", html.Contains("slideshowpure.js?v=3.0.3.0", StringComparison.Ordinal));
+Check("versão na URL", html.Contains("slideshowpure.js?v=3.0.4.0", StringComparison.Ordinal));
 Check("base embutida", html.Contains("../MediaBar/slideshowpure.js", StringComparison.Ordinal));
 Check("sem placeholders do template",
     !html.Contains("{{WebConfigJson}}", StringComparison.Ordinal) &&
@@ -149,7 +153,7 @@ string disabledHtml = TransformationPatches.BuildIndexHtml(
     Template,
     disabledConfig,
     "../MediaBar",
-    "3.0.3.0");
+    "3.0.4.0");
 
 Check("desabilitado ainda injeta o script",
     disabledHtml.Contains("slideshowpure.js", StringComparison.Ordinal) &&
@@ -192,8 +196,88 @@ Check("sem </head> devolve original",
     TransformationPatches.BuildIndexHtml("<html></html>", Template, config, "../MediaBar", "1") ==
     "<html></html>");
 
+var nullVersionConfig = new PluginConfiguration { VersionString = null! };
+string nullVersionResult;
+try
+{
+    nullVersionResult = TransformationPatches.ResolveAssetBaseUrl(nullVersionConfig, "10.11.9");
+}
+catch (Exception ex)
+{
+    nullVersionResult = "EXC:" + ex.GetType().Name;
+}
+
+Check("versao nula usa embutido", nullVersionResult == "../MediaBar", nullVersionResult);
+
+var injectionVersionConfig = new PluginConfiguration
+{
+    VersionString = "2.4.12.0\" onload=\"alert(1)",
+    AllowUnpinnedRefs = true,
+};
+Check("versao com aspas usa embutido",
+    TransformationPatches.ResolveAssetBaseUrl(injectionVersionConfig, "10.11.9") == "../MediaBar");
+
+var branchConfig = new PluginConfiguration
+{
+    VersionString = "feature/foo",
+    AllowUnpinnedRefs = true,
+};
+Check("branch segura vai para o CDN",
+    TransformationPatches.ResolveAssetBaseUrl(branchConfig, "10.11.9") ==
+    "https://cdn.jsdelivr.net/gh/IAmParadox27/jellyfin-plugin-media-bar@feature/foo");
+
+string encodedHtml = TransformationPatches.BuildIndexHtml(
+    Contents,
+    Template,
+    config,
+    "../x\" onload=\"alert(1)",
+    "1\" onload=\"alert(2)");
+Check("base e versao escapadas no HTML",
+    encodedHtml.Contains("&quot; onload=&quot;", StringComparison.Ordinal) &&
+    !encodedHtml.Contains("src=\"../x\" onload=", StringComparison.Ordinal) &&
+    !encodedHtml.Contains("href=\"../x\" onload=", StringComparison.Ordinal));
+
+string etag;
+_ = CallGetFile(null, out etag);
+Check("etag presente", etag.StartsWith('"') && etag.EndsWith('"'), etag);
+Check("etag exato responde 304", IsNotModified(CallGetFile(etag, out _)));
+Check("etag em lista responde 304", IsNotModified(CallGetFile($"\"outro\", {etag}", out _)));
+Check("etag com virgula dentro de aspas",
+    MediaBarController.IfNoneMatchMatches("\"a,b\", \"c\"", "\"a,b\""));
+Check("etag fraco responde 304", IsNotModified(CallGetFile($"W/{etag}", out _)));
+Check("etag curinga responde 304", IsNotModified(CallGetFile("*", out _)));
+Check("etag diferente responde 200", !IsNotModified(CallGetFile("\"outro\"", out _)));
+Check("etag vazio responde 200", !IsNotModified(CallGetFile("", out _)));
+
+MethodInfo? webConfigMethod = typeof(MediaBarController).GetMethod("GetWebConfig");
+Check("WebConfig exige autenticacao",
+    webConfigMethod is not null &&
+    webConfigMethod.GetCustomAttributes(true).Any(a => a.GetType().Name == "AuthorizeAttribute"));
+Check("Avatar/List removido",
+    typeof(MediaBarController).GetMethod("GetAvatarsList") is null);
+
 Console.WriteLine(failures == 0 ? "TODOS OS TESTES PASSARAM" : $"{failures} FALHARAM");
 return failures == 0 ? 0 : 1;
+
+static ActionResult CallGetFile(string? ifNoneMatch, out string etag)
+{
+    var controller = new MediaBarController
+    {
+        ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
+    };
+
+    if (ifNoneMatch is not null)
+    {
+        controller.Request.Headers.IfNoneMatch = ifNoneMatch;
+    }
+
+    ActionResult result = controller.GetFile("slideshowpure.js");
+    etag = controller.Response.Headers.ETag.ToString();
+    return result;
+}
+
+static bool IsNotModified(ActionResult result) =>
+    result is StatusCodeResult status && status.StatusCode == StatusCodes.Status304NotModified;
 
 static int Count(string text, string needle)
 {

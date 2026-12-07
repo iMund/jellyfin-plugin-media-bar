@@ -1,4 +1,5 @@
-﻿using System.Reflection;
+﻿using System.Net;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -104,6 +105,12 @@ namespace Jellyfin.Plugin.MediaBar.Helpers
             {
                 LogWarning("Media Bar: the configured CDN version is ignored on Jellyfin 12; using the embedded assets.");
             }
+            else if (!jellyfinVersion.StartsWith("12.", StringComparison.Ordinal) &&
+                     !PluginConfiguration.UsesEmbeddedAssets(config.VersionString, config.AllowUnpinnedRefs) &&
+                     !PluginConfiguration.IsSafeVersionRef(config.VersionString))
+            {
+                LogWarning("Media Bar: the configured CDN version is invalid; using the embedded assets.");
+            }
 
             string assetBaseUrl = ResolveAssetBaseUrl(config, jellyfinVersion);
             string assetVersion =
@@ -124,14 +131,17 @@ namespace Jellyfin.Plugin.MediaBar.Helpers
             string assetBaseUrl,
             string assetVersion)
         {
+            string safeAssetBaseUrl = WebUtility.HtmlEncode(assetBaseUrl) ?? string.Empty;
+            string safeAssetVersion = WebUtility.HtmlEncode(assetVersion) ?? string.Empty;
+
             string html = template
-                .Replace("{{AssetBaseUrl}}", assetBaseUrl)
-                .Replace("{{AssetVersion}}", assetVersion);
+                .Replace("{{AssetBaseUrl}}", safeAssetBaseUrl)
+                .Replace("{{AssetVersion}}", safeAssetVersion);
 
             // The stylesheet changes the home layout; only load it when the bar can appear.
             // The script is always loaded so the configuration page keeps working while disabled.
             string cssLink = config.Enabled == MediaBarState.Enabled
-                ? $"<link rel=\"stylesheet\" href=\"{assetBaseUrl}/slideshowpure.css?v={assetVersion}\" />"
+                ? $"<link rel=\"stylesheet\" href=\"{safeAssetBaseUrl}/slideshowpure.css?v={safeAssetVersion}\" />"
                 : string.Empty;
             html = html.Replace("{{CssLink}}", cssLink);
 
@@ -158,7 +168,7 @@ namespace Jellyfin.Plugin.MediaBar.Helpers
                 return "../MediaBar";
             }
 
-            string version = config.VersionString.Trim();
+            string version = config.VersionString?.Trim() ?? string.Empty;
 
             if (PluginConfiguration.UsesEmbeddedAssets(version, config.AllowUnpinnedRefs))
             {
@@ -170,6 +180,11 @@ namespace Jellyfin.Plugin.MediaBar.Helpers
             {
                 // "latest" is not a git ref; it has always meant the main branch
                 version = "main";
+            }
+
+            if (!PluginConfiguration.IsSafeVersionRef(version))
+            {
+                return "../MediaBar";
             }
 
             return $"https://cdn.jsdelivr.net/gh/IAmParadox27/jellyfin-plugin-media-bar@{version}";

@@ -35,6 +35,51 @@ namespace Jellyfin.Plugin.MediaBar.Configuration
                     string.Equals(version, "latest", StringComparison.OrdinalIgnoreCase));
         }
 
+        internal static bool IsSafeVersionRef(string? version)
+        {
+            if (string.IsNullOrWhiteSpace(version))
+            {
+                return false;
+            }
+
+            version = version.Trim();
+
+            if (version.Length > 100 ||
+                version.Contains("..", StringComparison.Ordinal) ||
+                version.StartsWith('/') ||
+                version.EndsWith('/') ||
+                version.Contains("//", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            foreach (string segment in version.Split('/'))
+            {
+                if (segment.Length == 0 || !char.IsAsciiLetterOrDigit(segment[0]))
+                {
+                    return false;
+                }
+
+                foreach (char character in segment)
+                {
+                    if (!char.IsAsciiLetterOrDigit(character) &&
+                        character != '.' &&
+                        character != '_' &&
+                        character != '-')
+                    {
+                        return false;
+                    }
+                }
+
+                if (segment.EndsWith(".lock", StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         public bool UseAvatarsFile { get; set; } = true;
 
         public string AvatarsPlaylist { get; set; } = string.Empty;

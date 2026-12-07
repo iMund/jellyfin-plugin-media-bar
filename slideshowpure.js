@@ -237,16 +237,227 @@ const validateConfigValue = (key, value) => {
   return null;
 };
 
+const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+
+const SVG_ELEMENTS = new Set([
+  "svg",
+  "g",
+  "path",
+  "circle",
+  "ellipse",
+  "rect",
+  "line",
+  "polyline",
+  "polygon",
+  "defs",
+  "symbol",
+  "linearGradient",
+  "radialGradient",
+  "stop",
+  "clipPath",
+  "mask",
+  "use",
+  "title",
+  "desc",
+]);
+
+const SVG_ATTRIBUTES = new Set([
+  "id",
+  "class",
+  "role",
+  "aria-hidden",
+  "focusable",
+  "width",
+  "height",
+  "viewBox",
+  "preserveAspectRatio",
+  "transform",
+  "x",
+  "y",
+  "x1",
+  "x2",
+  "y1",
+  "y2",
+  "cx",
+  "cy",
+  "r",
+  "rx",
+  "ry",
+  "d",
+  "points",
+  "pathLength",
+  "fill",
+  "fill-opacity",
+  "fill-rule",
+  "stroke",
+  "stroke-width",
+  "stroke-opacity",
+  "stroke-linecap",
+  "stroke-linejoin",
+  "stroke-dasharray",
+  "stroke-dashoffset",
+  "stroke-miterlimit",
+  "opacity",
+  "color",
+  "display",
+  "visibility",
+  "vector-effect",
+  "paint-order",
+  "shape-rendering",
+  "clip-path",
+  "clip-rule",
+  "clipPathUnits",
+  "maskUnits",
+  "maskContentUnits",
+  "gradientUnits",
+  "gradientTransform",
+  "spreadMethod",
+  "offset",
+  "stop-color",
+  "stop-opacity",
+  "fx",
+  "fy",
+  "fr",
+]);
+
+const SVG_DRAWING_ELEMENTS =
+  "path, circle, ellipse, rect, line, polyline, polygon, use";
+
+const SVG_URL = /url\(\s*(['"]?)(.*?)\1\s*\)/gi;
+
+const hasSafeSvgUrls = (value) => {
+  if (typeof value !== "string") return false;
+  if (/javascript\s*:/i.test(value) || /data\s*:/i.test(value)) return false;
+
+  SVG_URL.lastIndex = 0;
+  let match;
+  while ((match = SVG_URL.exec(value))) {
+    if (!/^#[A-Za-z_][\w:.-]*$/.test(match[2].trim())) return false;
+  }
+  return true;
+};
+
+const sanitizeImageSvg = (value) => {
+  if (typeof value !== "string" || value.length > 50000) return null;
+  if (!/^\s*<svg[\s>]/i.test(value)) return null;
+  if (/<!DOCTYPE|<!ENTITY/i.test(value)) return null;
+  if (typeof DOMParser !== "function" || typeof XMLSerializer !== "function") {
+    return null;
+  }
+
+  let parsed;
+  try {
+    parsed = new DOMParser().parseFromString(value, "image/svg+xml");
+  } catch {
+    return null;
+  }
+
+  const root = parsed.documentElement;
+  const isSvgNode = (element) =>
+    element.namespaceURI === SVG_NAMESPACE || element.namespaceURI === null;
+
+  if (!root || root.localName !== "svg" || !isSvgNode(root)) return null;
+  if (root.localName === "parsererror" || parsed.querySelector("parsererror")) {
+    return null;
+  }
+
+  const all = [root, ...root.querySelectorAll("*")];
+  for (const element of all) {
+    if (!isSvgNode(element) || !SVG_ELEMENTS.has(element.localName)) {
+      element.remove();
+    }
+  }
+
+  const removable = [];
+  const walker = parsed.createTreeWalker(
+    root,
+    NodeFilter.SHOW_COMMENT | NodeFilter.SHOW_PROCESSING_INSTRUCTION,
+  );
+  while (walker.nextNode()) removable.push(walker.currentNode);
+  removable.forEach((node) => node.remove());
+
+  const ids = new Set();
+  const uses = [];
+
+  for (const element of [root, ...root.querySelectorAll("*")]) {
+    if (!isSvgNode(element)) continue;
+
+    for (const attribute of [...element.attributes]) {
+      const name = attribute.name;
+      const localName = attribute.localName;
+
+      if (name === "xmlns" || name.startsWith("xmlns:")) {
+        element.removeAttributeNode(attribute);
+        continue;
+      }
+
+      if (localName === "href") {
+        element.removeAttributeNode(attribute);
+        if (
+          element.localName === "use" &&
+          /^#[A-Za-z_][\w:.-]*$/.test(attribute.value)
+        ) {
+          element.setAttribute("href", attribute.value);
+          uses.push(element);
+        }
+        continue;
+      }
+
+      if (!SVG_ATTRIBUTES.has(localName) || !hasSafeSvgUrls(attribute.value)) {
+        element.removeAttributeNode(attribute);
+      }
+    }
+
+    if (element.id) ids.add(element.id);
+  }
+
+  for (const use of uses) {
+    const href = use.getAttribute("href");
+    if (!href || !ids.has(href.slice(1))) use.remove();
+  }
+
+  if (!root.querySelector(SVG_DRAWING_ELEMENTS)) return null;
+
+  let serialized;
+  try {
+    serialized = new XMLSerializer().serializeToString(root).trim();
+  } catch {
+    return null;
+  }
+
+  if (!/^<svg[\s>]/i.test(serialized)) return null;
+  if (
+    /<(script|foreignObject|iframe|object|embed|style|image|a|animate|set)\b/i.test(
+      serialized,
+    )
+  ) {
+    return null;
+  }
+  if (/\son[a-z]+\s*=/i.test(serialized)) return null;
+
+  return serialized;
+};
+
 const applyImageSvgOverrides = (svgs) => {
-  if (!svgs || typeof svgs !== "object") return false;
+  if (!svgs || typeof svgs !== "object" || Array.isArray(svgs)) return false;
 
   let changed = false;
   for (const [rawKey, value] of Object.entries(svgs)) {
     const key = rawKey.charAt(0).toLowerCase() + rawKey.slice(1);
-    if (!(key in CONFIG.IMAGE_SVG)) continue;
-    if (typeof value !== "string" || !/^\s*<svg[\s>]/i.test(value)) continue;
-    CONFIG.IMAGE_SVG[key] = value;
-    changed = true;
+    if (!Object.prototype.hasOwnProperty.call(CONFIG.IMAGE_SVG, key)) continue;
+    if (value === null || value === undefined || value === "") continue;
+    if (typeof value !== "string") continue;
+
+    const clean = sanitizeImageSvg(value);
+    if (!clean) {
+      console.warn(`[slideshow] ignoring unsafe IMAGE_SVG.${rawKey}`);
+      continue;
+    }
+
+    if (CONFIG.IMAGE_SVG[key] !== clean) {
+      CONFIG.IMAGE_SVG[key] = clean;
+      changed = true;
+    }
   }
   return changed;
 };

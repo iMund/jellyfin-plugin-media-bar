@@ -343,6 +343,127 @@ const SCENARIOS = {
 
     write(true, {});
   },
+
+  "aplica svg seguro": async () => {
+    const S = window.slideshowPure;
+    const changed = S.applyConfig(
+      {
+        ImageSvgs: {
+          FreshTomato:
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 10 10"><defs><linearGradient id="g"><stop offset="0" stop-color="#fff"/></linearGradient><path id="p" d="M0 0h1v1z"/></defs><use xlink:href="#p"/><path d="M0 0h10v10z" fill="url(#g)"/></svg>',
+        },
+      },
+      { trusted: true, label: "teste" },
+    );
+
+    assert.ok(changed.includes("IMAGE_SVG"), "svg seguro nao aplicado");
+    assert.ok(
+      S.CONFIG.IMAGE_SVG.freshTomato.includes("<path"),
+      "path sumiu",
+    );
+    assert.ok(
+      S.CONFIG.IMAGE_SVG.freshTomato.includes("linearGradient"),
+      "gradiente sumiu",
+    );
+    assert.ok(
+      S.CONFIG.IMAGE_SVG.freshTomato.includes("<use"),
+      "uso local sumiu",
+    );
+    assert.ok(
+      S.CONFIG.IMAGE_SVG.freshTomato.includes('href="#p"'),
+      "href local sumiu",
+    );
+    write(true, {});
+  },
+
+  "neutraliza svg perigoso": async () => {
+    const S = window.slideshowPure;
+    const payloads = [
+      '<svg xmlns="http://www.w3.org/2000/svg" onload="window.__xss=1"><path d="M0 0h1v1z"/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><script>window.__xss=2</script><path d="M0 0h1v1z"/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><iframe src="javascript:window.__xss=3"></iframe></foreignObject><path d="M0 0h1v1z"/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><a href="javascript:window.__xss=4"><path d="M0 0h1v1z"/></a></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg" style="background:url(javascript:window.__xss=5)"><path d="M0 0h1v1z"/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://example.invalid/x.svg"/><path d="M0 0h1v1z"/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><use href="https://example.invalid/x.svg#p"/><path d="M0 0h1v1z"/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><use href="#fora"/><path d="M0 0h1v1z"/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="#fora"/><path d="M0 0h1v1z"/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><g onload="window.__xss=10"><path d="M0 0h1v1z"/></g></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h1v1z" fill="url(&#106;avascript:window.__xss=11)"/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><set attributeName="onload" to="window.__xss=12"/><path d="M0 0h1v1z"/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><animate attributeName="href" values="javascript:window.__xss=13"/><path d="M0 0h1v1z"/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><![CDATA[<script>window.__xss=14</script>]]><path d="M0 0h1v1z"/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h1v1z" fill="url(https://example.invalid/x)"/></svg>',
+    ];
+
+    for (const payload of payloads) {
+      S.applyConfig(
+        { ImageSvgs: { RottenTomato: payload } },
+        { trusted: true, label: "teste" },
+      );
+      const clean = S.CONFIG.IMAGE_SVG.rottenTomato;
+      assert.ok(!/on\w+\s*=/i.test(clean), "evento sobrou: " + clean);
+      assert.ok(!/<script/i.test(clean), "script sobrou: " + clean);
+      assert.ok(
+        !/<foreignObject/i.test(clean),
+        "foreignObject sobrou: " + clean,
+      );
+      assert.ok(!/<image/i.test(clean), "image sobrou: " + clean);
+      assert.ok(!clean.includes("#fora"), "use sem alvo sobrou: " + clean);
+      assert.ok(!/\bjavascript:/i.test(clean), "javascript sobrou: " + clean);
+      assert.ok(!/\bstyle\s*=/i.test(clean), "style sobrou: " + clean);
+      assert.ok(clean.startsWith("<svg"), "svg invalido: " + clean);
+    }
+
+    const line = S.SlideCreator.createSpecLine({ CriticRating: 90 });
+    document.body.appendChild(line);
+    await wait(50);
+    assert.equal(window.__xss, undefined, "svg executou script");
+    assert.equal(line.querySelector("script"), null, "script no DOM");
+    assert.equal(line.querySelector("iframe"), null, "iframe no DOM");
+    write(true, {});
+  },
+
+  "svg sem desenho mantem o padrao": async () => {
+    const S = window.slideshowPure;
+    const before = S.CONFIG.IMAGE_SVG.freshTomato;
+    S.applyConfig(
+      {
+        ImageSvgs: {
+          FreshTomato:
+            '<svg xmlns="http://www.w3.org/2000/svg"><script>window.__xss=9</script></svg>',
+        },
+      },
+      { trusted: true, label: "teste" },
+    );
+
+    assert.equal(
+      S.CONFIG.IMAGE_SVG.freshTomato,
+      before,
+      "svg sem desenho substituiu o padrao",
+    );
+    write(true, {});
+  },
+
+  "chave herdada nao vira svg": async () => {
+    const S = window.slideshowPure;
+    S.applyConfig(
+      {
+        ImageSvgs: {
+          ["constructor"]:
+            '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h1v1z"/></svg>',
+        },
+      },
+      { trusted: true, label: "teste" },
+    );
+
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(S.CONFIG.IMAGE_SVG, "constructor"),
+      false,
+      "constructor virou chave de svg",
+    );
+    write(true, {});
+  },
 };
 
 const CONFIG_HTML = await readFile(
@@ -442,7 +563,12 @@ const RUNNER = `<script>
 
   const scenarios = {
     ${Object.entries(SCENARIOS)
-      .map(([name, fn]) => `${JSON.stringify(name)}: ${fn.toString()}`)
+      .map(
+        ([name, fn]) =>
+          `${JSON.stringify(name)}: ${fn
+            .toString()
+            .replace(/<\/script>/gi, "<\\/script>")}`,
+      )
       .join(",\n")}
   };
 

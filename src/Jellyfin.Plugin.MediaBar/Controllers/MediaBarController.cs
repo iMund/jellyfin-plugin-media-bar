@@ -1,15 +1,9 @@
 ﻿using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
-using Jellyfin.Extensions;
 using Jellyfin.Plugin.MediaBar.Configuration;
-using Jellyfin.Plugin.MediaBar.Helpers;
-using Jellyfin.Plugin.MediaBar.Model;
-using MediaBrowser.Controller.Entities;
-using MediaBrowser.Controller.Library;
-using MediaBrowser.Controller.Playlists;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using MediaBrowser.Controller.Entities.TV;
 
 namespace Jellyfin.Plugin.MediaBar.Controllers
 {
@@ -55,7 +49,7 @@ namespace Jellyfin.Plugin.MediaBar.Controllers
             Response.Headers.ETag = etag;
             Response.Headers.CacheControl = "public, max-age=31536000, immutable";
 
-            if (Request.Headers.IfNoneMatch.Any(value => value == etag))
+            if (Request.Headers.IfNoneMatch.Any(value => IfNoneMatchMatches(value, etag)))
             {
                 return StatusCode(304);
             }
@@ -63,23 +57,60 @@ namespace Jellyfin.Plugin.MediaBar.Controllers
             return Content(fileContents, contentType);
         }
 
-        [HttpPost("Avatar/List")]
-        public ActionResult GetAvatarsList([FromBody] PatchRequestPayload payload)
-        {
-            string? content = TransformationPatches.AvatarsList(payload);
-
-            if (content == null)
-            {
-                return NotFound();
-            }
-            
-            return Content(content, "text/plain");
-        }
-
+        [Authorize]
         [HttpGet("WebConfig")]
         public ActionResult<WebConfig> GetWebConfig()
         {
             return Ok(MediaBarPlugin.Instance.Configuration.WebConfig);
+        }
+
+        public static bool IfNoneMatchMatches(string? header, string etag)
+        {
+            if (string.IsNullOrWhiteSpace(header) || string.IsNullOrWhiteSpace(etag))
+            {
+                return false;
+            }
+
+            ReadOnlySpan<char> value = header.AsSpan();
+            int start = 0;
+            bool quoted = false;
+
+            for (int index = 0; index <= value.Length; index++)
+            {
+                char current = index < value.Length ? value[index] : ',';
+                if (current == '"')
+                {
+                    quoted = !quoted;
+                }
+                else if (current == ',' && !quoted)
+                {
+                    if (MatchesTag(value[start..index], etag))
+                    {
+                        return true;
+                    }
+
+                    start = index + 1;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool MatchesTag(ReadOnlySpan<char> candidate, string etag)
+        {
+            candidate = candidate.Trim();
+
+            if (candidate.SequenceEqual("*"))
+            {
+                return true;
+            }
+
+            if (candidate.StartsWith("W/", StringComparison.OrdinalIgnoreCase))
+            {
+                candidate = candidate[2..].TrimStart();
+            }
+
+            return candidate.SequenceEqual(etag.AsSpan());
         }
     }
 }
