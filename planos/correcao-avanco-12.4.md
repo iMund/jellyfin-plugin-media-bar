@@ -602,4 +602,4 @@ Pendente:
 - A página de configuração faz 3 requisições a `/Plugins/.../Configuration` ao abrir (`init` + `viewshow` + `pageshow`); não bloqueia, mas pode ser coalescido.
 - Sem File Transformation 3.0.3.0 a página de configuração também não recebe o `slideshowpure.js`; o README exige o FT instalado e habilitado antes do Media Bar.
 - Cache: o JS tem `immutable` e a URL usa `?v=3.0.3.0`; a página de configuração (`/web/ConfigurationPage?name=Media%20Bar`) não tem versão na URL, então depois de atualizar o plugin pode ser preciso recarregar sem cache.
-- Commit, push e release: autorizados; publicação em andamento.
+- Commit, push e release feitos: `86ac916` (correção), `63b9484` (testes e pacote), tag `v3.0.3.0` e asset `MediaBar-12.4.0.zip` (sha256 `dbbe6a05b67ebcaf75284a8898ef39d768c91a7232dc50084bae30237e765594`). Release: https://github.com/iMund/jellyfin-plugin-media-bar/releases/tag/v3.0.3.0
