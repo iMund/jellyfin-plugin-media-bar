@@ -3,8 +3,8 @@
     "guid": "08f615ea-2107-4f04-89cc-091035f54448",
     "name": "Media Bar",
     "description": "Slideshow of movies and TV shows on the Jellyfin home page.",
-    "overview": "Shows a rotating bar with backdrops, logos and details of movies and TV shows at the top of the Jellyfin home page. Requires the File Transformation plugin.",
-    "owner": "iMund",
+    "overview": "Shows a rotating bar with backdrops, logos and details of movies and TV shows at the top of the Jellyfin home page. Requires the File Transformation plugin. Fork maintained by iMund, based on the original Media Bar by MakD and IAmParadox27.",
+    "owner": "iMund (based on the work of MakD and IAmParadox27)",
     "category": "General",
     "imageUrl": "https://raw.githubusercontent.com/iMund/jellyfin-plugin-media-bar/main/src/logo.png",
     "versions": [
