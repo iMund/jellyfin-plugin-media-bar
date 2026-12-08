@@ -36,13 +36,18 @@
 }
 
 .backdrop.animate {
-  animation:
-    frostedGlass 1.2s cubic-bezier(0.4, 0, 0.2, 1),
-    kenBurnsZoomIn 12s ease-out forwards;
+  animation: kenBurnsZoomIn var(--ken-burns-duration, 5500ms) ease-out forwards;
 }
 
 .logo.animate {
   animation: frostedGlass 1.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+#slides-container.animations-paused .backdrop.animate,
+#slides-container.animations-paused .backdrop-media.animate,
+#slides-container.animations-paused .logo.animate,
+#slides-container.animations-paused .slideshow-page-backdrop-fill.animate {
+  animation-play-state: paused;
 }
 
 @keyframes frostedGlass {
@@ -414,6 +419,22 @@
   -webkit-mask-image: var(--slideshow-bottom-fade);
 }
 
+.backdrop-media {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.backdrop-media.animate {
+  animation: frostedGlass 1.2s cubic-bezier(0.4, 0, 0.2, 1);
+  will-change: filter, opacity;
+}
+
+.backdrop-media .backdrop {
+  z-index: auto;
+}
+
 .backdrop {
   right: 0;
   width: 100%;
@@ -427,11 +448,59 @@
     mask-image 1.5s ease-in-out,
     -webkit-mask-image 1.5s ease-in-out,
     opacity 0.45s ease-in-out;
-  will-change: width;
+  will-change: transform;
 }
 
 .backdrop.with-video {
   width: 40%;
+  will-change: transform, width;
+  mask-image: var(--slideshow-bottom-fade),
+    linear-gradient(to right, black 30%, transparent 85%);
+
+  -webkit-mask-image: var(--slideshow-bottom-fade),
+    linear-gradient(to right, black 30%, transparent 85%);
+
+  mask-composite: intersect;
+  -webkit-mask-composite: source-in;
+}
+
+/* Camada propria do plugin: nunca toca nas camadas do Jellyfin. */
+.slideshow-page-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-position: center 20%;
+  background-repeat: no-repeat;
+  background-size: cover;
+  pointer-events: none;
+}
+
+body.mediabar-page-backdrop-active .backgroundContainer {
+  opacity: 1 !important;
+}
+
+.slideshow-page-backdrop-fill {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-position: center 20%;
+  background-repeat: no-repeat;
+  background-size: cover;
+  border-radius: 5px;
+  pointer-events: none;
+  will-change: transform;
+  mask-image: var(--slideshow-bottom-fade);
+  -webkit-mask-image: var(--slideshow-bottom-fade);
+}
+
+.slideshow-page-backdrop-fill.animate {
+  animation: kenBurnsZoomIn var(--ken-burns-duration, 5500ms) ease-out
+    forwards;
+}
+
+.slideshow-page-backdrop-fill.with-video {
+  width: 40%;
+  transition: width 1.5s ease-in-out;
   mask-image: var(--slideshow-bottom-fade),
     linear-gradient(to right, black 30%, transparent 85%);
 
@@ -786,6 +855,12 @@
     mask-image: none !important;
   }
 
+  .slideshow-page-backdrop-fill.with-video {
+    width: 100% !important;
+    mask-image: none !important;
+    -webkit-mask-image: none !important;
+  }
+
   .backdrop {
     position: absolute;
     top: 0;
@@ -925,8 +1000,11 @@
 
 @media (prefers-reduced-motion: reduce) {
   .backdrop.animate,
-  .logo.animate {
+  .backdrop-media.animate,
+  .logo.animate,
+  .slideshow-page-backdrop-fill.animate {
     animation: none !important;
+    will-change: auto;
   }
 
   .slide,
@@ -1022,6 +1100,13 @@
 }
 
 #slides-container.layout-plate .backdrop.with-video {
+  width: 100%;
+  opacity: 0;
+  mask-image: var(--slideshow-bottom-fade);
+  -webkit-mask-image: var(--slideshow-bottom-fade);
+}
+
+#slides-container.layout-plate .slideshow-page-backdrop-fill.with-video {
   width: 100%;
   opacity: 0;
   mask-image: var(--slideshow-bottom-fade);

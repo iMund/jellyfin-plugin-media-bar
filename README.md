@@ -44,7 +44,7 @@ If you prefer to install by hand:
 1. Download `MediaBarPlus-12.0.0.zip` from the releases page, or build it with `./empacotar.sh`.
 2. Stop Jellyfin.
 3. Uninstall the original Media Bar from Dashboard > Plugins, or move its folder out of the plugins folder. Also move any old fork folder (`Media Bar_*` or `MediaBar_*`): those builds use another plugin ID, but they change the same home screen.
-4. Create a folder named `Media Bar Plus_3.2.0.0` and extract the zip into it. The zip has the DLL, `meta.json` and the logo at the root.
+4. Create a folder named `Media Bar Plus_3.3.0.0` and extract the zip into it. The zip has the DLL, `meta.json` and the logo at the root.
 5. Start Jellyfin and refresh the web page with the cache disabled.
 
 Settings from the original Media Bar or from the old fork are not migrated; settings from Media Bar Plus 3.1.x are kept. When updating from 3.1.x, the Seerr API key is moved out of the plugin XML into a server-side file automatically; you do not need to paste it again. Configure the bar again only if you came from those older builds and paste the Seerr API key. The old configuration file is left untouched.
@@ -71,6 +71,10 @@ On Jellyfin 12.x the JavaScript and CSS are embedded in the plugin DLL and serve
 The Trending tab connects the bar to Seerr. Enter the Seerr address (without `/api/v1`) and an API key from Seerr > Settings > General. The key is saved on the server and is never sent back to the browser; the page only tells you whether a key is saved. The plugin asks Seerr for the current trending movies and series, keeps only titles that exist in your library, and shows them in Seerr's order. Nothing outside the library appears, and there is no request button.
 
 The list is cached on the server for up to 24 hours and refreshed after 2 hours. If Seerr is offline, the last good list stays. When nothing matches, the bar falls back to the playlist or the library.
+
+**Missing logos.** With Trending on and "Fetch missing logos" enabled (the default), the plugin asks Jellyfin for the logo of each matched title that has none. It only requests images that are missing and never asks Jellyfin to replace the ones that already exist. The same title is tried again after 7 days. The test button reports how many trending titles are in the library and how many already have a logo.
+
+**Slide timing and zoom.** New installs start with a 5-second slide; a saved interval still wins. The backdrop zoom lasts the slide time plus the fade, pauses with hover, the settings panel, a trailer or a hidden tab, and is turned off when the browser asks for reduced motion.
 
 ## Upcoming Features/Known Issues
 If you find an issue with any of the sections or usage of the plugin, please open an issue on GitHub.

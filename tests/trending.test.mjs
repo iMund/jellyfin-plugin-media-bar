@@ -149,6 +149,18 @@ const SCENARIOS = {
     write(true, { order: S.STATE.slideshow.itemIds });
   },
 
+  "intervalo padrao de 5 s": async () => {
+    const S = await ready();
+    assert.equal(S.CONFIG.shuffleInterval, 5000, "intervalo padrao");
+    write(true, { interval: S.CONFIG.shuffleInterval });
+  },
+
+  "intervalo gravado vence": async () => {
+    const S = await ready();
+    assert.equal(S.CONFIG.shuffleInterval, 7000, "intervalo gravado");
+    write(true, { interval: S.CONFIG.shuffleInterval });
+  },
+
   "em alta pula item ausente no servidor": async () => {
     const S = await ready();
     assert.deepEqual(S.STATE.slideshow.itemIds, [ID1, ID3]);
@@ -228,6 +240,12 @@ const SCENARIOS = {
 };
 
 const SCENARIO_CONFIG = {
+  "intervalo padrao de 5 s": {
+    ShuffleInterval: -1,
+  },
+  "intervalo gravado vence": {
+    ShuffleInterval: 7000,
+  },
   "em alta descarta item sem logo": {
     __trending: { enabled: true, items: [ID1, ID2, ID3] },
     __noLogoIds: [ID2],

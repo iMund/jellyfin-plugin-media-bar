@@ -90,6 +90,8 @@ namespace Jellyfin.Plugin.MediaBarPlus.Configuration
 
         public bool TrendingEnabled { get; set; } = false;
 
+        public bool FetchMissingLogos { get; set; } = true;
+
         public string TrendingUrl { get; set; } = string.Empty;
 
         public string TrendingApiKey { get; set; } = string.Empty;

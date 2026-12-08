@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
@@ -18,8 +19,12 @@ using MediaBrowser.Common.Plugins;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Providers;
+using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Plugins;
+using MediaBrowser.Model.Providers;
 using MediaBrowser.Model.Serialization;
 using MediaBrowser.Common.Api;
 using System.Xml.Serialization;
@@ -313,7 +318,7 @@ try
         pluginAssembly.GetName().Name == "Jellyfin.Plugin.MediaBarPlus",
         pluginAssembly.GetName().Name ?? "");
     Check("assembly do plugin tem a versao",
-        pluginAssembly.GetName().Version?.ToString() == "3.2.0.0",
+        pluginAssembly.GetName().Version?.ToString() == "3.3.0.0",
         pluginAssembly.GetName().Version?.ToString() ?? "");
     Check("assembly do plugin tem o titulo novo",
         pluginAssembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title == "Media Bar Plus",
@@ -1511,9 +1516,9 @@ Check("falha do seerr nao derruba o cache",
         MediaBarPlugin plugin = CriarPlugin(paths, serializer, manager);
 
         LocalPlugin atual = CriarEntrada(
-            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.2.0.0"),
+            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.3.0.0"),
             plugin.Id,
-            "3.2.0.0",
+            "3.3.0.0",
             "Media Bar Plus",
             plugin);
         LocalPlugin antiga = CriarEntrada(
@@ -1550,9 +1555,9 @@ Check("falha do seerr nao derruba o cache",
         managerState.Plugins.Clear();
         managerState.Removed.Clear();
         LocalPlugin propriaTresPartes = CriarEntrada(
-            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.2.0"),
+            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.3.0"),
             plugin.Id,
-            "3.2.0",
+            "3.3.0",
             "Media Bar Plus");
         managerState.Plugins.Add(atual);
         managerState.Plugins.Add(propriaTresPartes);
@@ -1564,9 +1569,9 @@ Check("falha do seerr nao derruba o cache",
         managerState.Plugins.Clear();
         managerState.Removed.Clear();
         LocalPlugin maior = CriarEntrada(
-            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.2.0.1"),
+            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.3.0.1"),
             plugin.Id,
-            "3.2.0.1",
+            "3.3.0.1",
             "Media Bar Plus");
         managerState.Plugins.Add(atual);
         managerState.Plugins.Add(maior);
@@ -2444,6 +2449,445 @@ Check("falha do seerr nao derruba o cache",
     }
 }
 
+// --- 3.3.0.0: logos que faltam, cache e configuracao ---
+
+DateTimeOffset logoAgora = DateTimeOffset.UtcNow;
+
+Check("cache com data futura nao e fresco",
+    !TrendingCachePolicy.IsFresh(logoAgora.AddHours(1), logoAgora));
+Check("cache com data futura nao e usavel",
+    !TrendingCachePolicy.IsUsable(
+        logoAgora.AddHours(1), logoAgora, "hash", "hash"));
+Check("cache de uma hora atras e fresco",
+    TrendingCachePolicy.IsFresh(logoAgora.AddHours(-1), logoAgora));
+
+const string xmlAntigo33 = """
+    <?xml version="1.0" encoding="utf-8"?>
+    <PluginConfiguration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+      <Enabled>Enabled</Enabled>
+      <TrendingUrl>http://seerr:5055</TrendingUrl>
+      <TrendingEnabled>true</TrendingEnabled>
+      <WebConfig>
+        <SyncPageBackdrop>true</SyncPageBackdrop>
+      </WebConfig>
+    </PluginConfiguration>
+    """;
+
+using (var leitorAntigo = new StringReader(xmlAntigo33))
+{
+    var configAntiga = (PluginConfiguration)new XmlSerializer(
+        typeof(PluginConfiguration)).Deserialize(leitorAntigo)!;
+    Check("config 3.2 sem FetchMissingLogos liga por padrao",
+        configAntiga.FetchMissingLogos);
+    Check("config 3.2 preserva SyncPageBackdrop",
+        configAntiga.WebConfig.SyncPageBackdrop);
+}
+
+ILibraryManager logoLibrary = DispatchProxy.Create<ILibraryManager, FakeLibraryManager>();
+var logoLibraryState = (FakeLibraryManager)(object)logoLibrary;
+IProviderManager logoProvider = DispatchProxy.Create<IProviderManager, FakeProviderManager>();
+var logoProviderState = (FakeProviderManager)(object)logoProvider;
+IDirectoryService logoDirectories = DispatchProxy.Create<IDirectoryService, FakeDirectoryService>();
+var logoService = new JellyfinTrendingLogoService(
+    logoLibrary,
+    logoProvider,
+    logoDirectories);
+
+var filmeSemLogo = new Movie
+{
+    Id = Guid.NewGuid(),
+    Path = "/media/filmes/sem-logo",
+};
+logoLibraryState.ExistingItem = filmeSemLogo;
+Check("HasLogo sem logo", !logoService.HasLogo(filmeSemLogo.Id.ToString("D")));
+Check("HasLogo id invalido", !logoService.HasLogo("nao-e-guid"));
+logoLibraryState.ExistingItem = null;
+Check("HasLogo item ausente",
+    !logoService.HasLogo(Guid.NewGuid().ToString("D")));
+
+var filmeComLogo = new Movie
+{
+    Id = Guid.NewGuid(),
+    Path = "/media/filmes/com-logo",
+};
+filmeComLogo.SetImage(
+    new ItemImageInfo
+    {
+        Path = "/media/filmes/com-logo/logo.png",
+        Type = ImageType.Logo,
+    },
+    0);
+logoLibraryState.ExistingItem = filmeComLogo;
+Check("HasLogo com logo",
+    logoService.HasLogo(filmeComLogo.Id.ToString("D")));
+
+var filmeRefresh = new Movie
+{
+    Id = Guid.NewGuid(),
+    Path = "/media/filmes/refresh",
+};
+logoLibraryState.ExistingItem = filmeRefresh;
+logoProviderState.QueueRefreshes.Clear();
+LogoRequestOutcome resultadoFilme = await logoService.RequestLogoAsync(
+    filmeRefresh.Id,
+    CancellationToken.None);
+FakeProviderManager.QueueCall pedidoFilme =
+    logoProviderState.QueueRefreshes.Single();
+Check("filme pede logo como tentativa",
+    resultadoFilme == LogoRequestOutcome.Attempted);
+Check("refresh mantem metadados",
+    pedidoFilme.Options.MetadataRefreshMode == MetadataRefreshMode.None);
+Check("refresh so imagens",
+    pedidoFilme.Options.ImageRefreshMode == MetadataRefreshMode.FullRefresh);
+Check("refresh nunca substitui todas",
+    !pedidoFilme.Options.ReplaceAllImages);
+Check("refresh sem tipos a substituir",
+    pedidoFilme.Options.ReplaceImages.Count == 0);
+Check("refresh preso ao caminho do item",
+    pedidoFilme.Options.RefreshPaths.Contains(filmeRefresh.Path));
+Check("refresh com prioridade baixa",
+    pedidoFilme.Priority == RefreshPriority.Low);
+Check("refresh com o id do item",
+    pedidoFilme.ItemId == filmeRefresh.Id);
+
+var serie = new RecordingSeries
+{
+    Id = Guid.NewGuid(),
+    Path = "/media/series/teste",
+    PreferredMetadataLanguage = "pt",
+};
+serie.SetImage(
+    new ItemImageInfo
+    {
+        Path = "/media/series/teste/poster.jpg",
+        Type = ImageType.Primary,
+    },
+    0);
+logoLibraryState.ExistingItem = serie;
+logoProviderState.RemoteImages = new[]
+{
+    new RemoteImageInfo
+    {
+        Url = "http://img/logo-en.png",
+        Width = 1000,
+        Language = "en",
+    },
+    new RemoteImageInfo
+    {
+        Url = "http://img/logo-pt.png",
+        Width = 200,
+        Language = "pt",
+    },
+};
+logoProviderState.QueueRefreshes.Clear();
+logoProviderState.RemoteImageQueries.Clear();
+logoProviderState.SavedImages.Clear();
+LogoRequestOutcome resultadoSerie = await logoService.RequestLogoAsync(
+    serie.Id,
+    CancellationToken.None);
+Check("serie consulta apenas logo",
+    logoProviderState.RemoteImageQueries.Count == 1 &&
+    logoProviderState.RemoteImageQueries[0].Query.ImageType == ImageType.Logo);
+Check("serie consulta todos os idiomas",
+    logoProviderState.RemoteImageQueries[0].Query.IncludeAllLanguages);
+Check("serie escolhe o idioma do item",
+    logoProviderState.SavedImages.Single().Url == "http://img/logo-pt.png");
+Check("serie persiste a imagem", serie.ImageUpdates == 1);
+Check("serie nao enfileira refresh",
+    logoProviderState.QueueRefreshes.Count == 0);
+Check("serie devolve tentativa",
+    resultadoSerie == LogoRequestOutcome.Attempted);
+
+var serieSemLogo = new RecordingSeries
+{
+    Id = Guid.NewGuid(),
+    Path = "/media/series/sem-logo",
+};
+logoLibraryState.ExistingItem = serieSemLogo;
+logoProviderState.RemoteImages = Array.Empty<RemoteImageInfo>();
+logoProviderState.SavedImages.Clear();
+LogoRequestOutcome serieSemResultado = await logoService.RequestLogoAsync(
+    serieSemLogo.Id,
+    CancellationToken.None);
+Check("serie sem fonte conta como tentativa",
+    serieSemResultado == LogoRequestOutcome.Attempted &&
+    logoProviderState.SavedImages.Count == 0 &&
+    serieSemLogo.ImageUpdates == 0);
+
+var filmeBloqueado = new Movie
+{
+    Id = Guid.NewGuid(),
+    Path = "/media/filmes/bloqueado",
+    IsLocked = true,
+};
+logoLibraryState.ExistingItem = filmeBloqueado;
+logoProviderState.QueueRefreshes.Clear();
+LogoRequestOutcome resultadoBloqueado = await logoService.RequestLogoAsync(
+    filmeBloqueado.Id,
+    CancellationToken.None);
+Check("item bloqueado nao pede",
+    resultadoBloqueado == LogoRequestOutcome.Skipped &&
+    logoProviderState.QueueRefreshes.Count == 0);
+
+logoLibraryState.ExistingItem = null;
+LogoRequestOutcome resultadoAusente = await logoService.RequestLogoAsync(
+    Guid.NewGuid(),
+    CancellationToken.None);
+Check("item ausente nao pede",
+    resultadoAusente == LogoRequestOutcome.Skipped);
+
+var filmeComFalha = new Movie
+{
+    Id = Guid.NewGuid(),
+    Path = "/media/filmes/falha",
+};
+logoLibraryState.ExistingItem = filmeComFalha;
+logoProviderState.ThrowQueueRefresh = true;
+LogoRequestOutcome resultadoFalha = await logoService.RequestLogoAsync(
+    filmeComFalha.Id,
+    CancellationToken.None);
+logoProviderState.ThrowQueueRefresh = false;
+Check("falha no pedido vira Failed",
+    resultadoFalha == LogoRequestOutcome.Failed);
+
+var cenarioLogos = new CenarioLogos();
+Guid[] idsLogos = Enumerable.Range(1, 5)
+    .Select(_ => Guid.NewGuid())
+    .ToArray();
+for (int i = 0; i < idsLogos.Length; i++)
+{
+    cenarioLogos.Add(100 + i, idsLogos[i], hasLogo: i < 3);
+}
+
+TrendingRefreshResult resultadoLogos = await cenarioLogos.Service.RefreshAsync(
+    true,
+    CancellationToken.None);
+Check("refresh conta os itens com logo", resultadoLogos.WithLogo == 3,
+    resultadoLogos.WithLogo?.ToString() ?? "null");
+Check("refresh pede so os sem logo",
+    cenarioLogos.Logos.Requests.Count == 2 &&
+    cenarioLogos.Logos.Requests.All(id => idsLogos.Skip(3).Contains(id)),
+    string.Join(",", cenarioLogos.Logos.Requests));
+Check("cache guarda a data so dos pedidos",
+    cenarioLogos.Store.Cache!.Items.Count(item =>
+        item.LogoAttemptedAt is not null) == 2);
+Check("log unico com as contagens",
+    cenarioLogos.Logger.Messages.Count == 1 &&
+    cenarioLogos.Logger.Messages[0] ==
+        "MediaBar trending: 5 candidates, 5 matched, 3 with logo, 2 logo requests, 0 skipped, 0 failed.",
+    string.Join(" | ", cenarioLogos.Logger.Messages));
+Check("log sem ids nem segredo",
+    cenarioLogos.Logger.Messages.All(message =>
+        !message.Contains(idsLogos[0].ToString("D"), StringComparison.Ordinal) &&
+        !message.Contains("chave-logos", StringComparison.Ordinal) &&
+        !message.Contains("http://", StringComparison.Ordinal)));
+
+var cenarioGate = new CenarioLogos(new FixedTimeProvider(logoAgora));
+Guid[] idsGate = Enumerable.Range(1, 5)
+    .Select(_ => Guid.NewGuid())
+    .ToArray();
+for (int i = 0; i < idsGate.Length; i++)
+{
+    cenarioGate.Add(200 + i, idsGate[i], hasLogo: false);
+}
+
+cenarioGate.Store.Cache = new TrendingCache
+{
+    SourceHash = cenarioGate.Hash,
+    UpdatedAt = logoAgora.AddHours(-1),
+    Items = new List<TrendingItem>
+    {
+        new() { MediaType = "movie", TmdbId = 200, ItemId = idsGate[0].ToString("D") },
+        new() { MediaType = "movie", TmdbId = 201, ItemId = idsGate[1].ToString("D"), LogoAttemptedAt = logoAgora.AddDays(-6) },
+        new() { MediaType = "movie", TmdbId = 202, ItemId = idsGate[2].ToString("D"), LogoAttemptedAt = logoAgora.AddDays(-7) },
+        new() { MediaType = "movie", TmdbId = 203, ItemId = idsGate[3].ToString("D"), LogoAttemptedAt = logoAgora.AddDays(-8) },
+        new() { MediaType = "movie", TmdbId = 204, ItemId = idsGate[4].ToString("D"), LogoAttemptedAt = logoAgora.AddHours(1) },
+    },
+};
+TrendingRefreshResult resultadoGate = await cenarioGate.Service.RefreshAsync(
+    true,
+    CancellationToken.None);
+Check("7 dias e o limite: 6 nao pede, 7 pede",
+    cenarioGate.Logos.Requests.Count == 4 &&
+    !cenarioGate.Logos.Requests.Contains(idsGate[1]) &&
+    cenarioGate.Logos.Requests.Contains(idsGate[2]),
+    string.Join(",", cenarioGate.Logos.Requests));
+Check("data futura pede de novo",
+    cenarioGate.Logos.Requests.Contains(idsGate[4]));
+Check("data nula pede",
+    cenarioGate.Logos.Requests.Contains(idsGate[0]));
+Check("data de 8 dias pede",
+    cenarioGate.Logos.Requests.Contains(idsGate[3]));
+
+var cenarioDesligado = new CenarioLogos();
+cenarioDesligado.Config.FetchMissingLogos = false;
+Guid idDesligado = Guid.NewGuid();
+cenarioDesligado.Add(300, idDesligado, hasLogo: false);
+TrendingRefreshResult resultadoDesligado = await cenarioDesligado.Service.RefreshAsync(
+    true,
+    CancellationToken.None);
+Check("opcao desligada nao pede logo",
+    cenarioDesligado.Logos.Requests.Count == 0);
+Check("opcao desligada ainda conta com logo",
+    resultadoDesligado.WithLogo == 0);
+
+var cenarioEmAltaDesligado = new CenarioLogos();
+cenarioEmAltaDesligado.Config.TrendingEnabled = false;
+Guid idEmAltaDesligado = Guid.NewGuid();
+cenarioEmAltaDesligado.Add(301, idEmAltaDesligado, hasLogo: true);
+cenarioEmAltaDesligado.Add(302, Guid.NewGuid(), hasLogo: false);
+TrendingRefreshResult resultadoEmAltaDesligado =
+    await cenarioEmAltaDesligado.Service.RefreshAsync(
+        true,
+        CancellationToken.None);
+Check("trending desligado no teste nao pede logo",
+    cenarioEmAltaDesligado.Logos.Requests.Count == 0);
+Check("trending desligado no teste conta com logo",
+    resultadoEmAltaDesligado.WithLogo == 1);
+
+var cenarioPreserva = new CenarioLogos();
+Guid idPreserva = Guid.NewGuid();
+cenarioPreserva.Add(500, idPreserva, hasLogo: false);
+cenarioPreserva.Store.Cache = new TrendingCache
+{
+    SourceHash = cenarioPreserva.Hash,
+    UpdatedAt = logoAgora.AddHours(-1),
+    Items = new List<TrendingItem>
+    {
+        new()
+        {
+            MediaType = "movie",
+            TmdbId = 500,
+            ItemId = "id-que-mudou",
+            LogoAttemptedAt = logoAgora.AddDays(-1),
+        },
+    },
+};
+TrendingRefreshResult resultadoPreserva =
+    await cenarioPreserva.Service.RefreshAsync(
+        true,
+        CancellationToken.None);
+TrendingItem? itemPreservado = cenarioPreserva.Store.Cache!.Items
+    .SingleOrDefault(item => item.TmdbId == 500);
+Check("data preservada por tipo e tmdb com id novo",
+    cenarioPreserva.Logos.Requests.Count == 0 &&
+    itemPreservado?.ItemId == idPreserva.ToString("D") &&
+    itemPreservado?.LogoAttemptedAt is not null);
+
+var cenarioFalhaLogo = new CenarioLogos();
+Guid idFalhaLogo = Guid.NewGuid();
+cenarioFalhaLogo.Add(600, idFalhaLogo, hasLogo: false);
+cenarioFalhaLogo.Logos.FailFor.Add(idFalhaLogo);
+TrendingRefreshResult resultadoFalhaLogo =
+    await cenarioFalhaLogo.Service.RefreshAsync(
+        true,
+        CancellationToken.None);
+TrendingItem? itemFalhaLogo = cenarioFalhaLogo.Store.Cache!.Items
+    .SingleOrDefault(item => item.TmdbId == 600);
+Check("pedido com falha nao marca a data",
+    itemFalhaLogo?.LogoAttemptedAt is null);
+Check("pedido com falha nao derruba o refresh",
+    resultadoFalhaLogo.Reachable && resultadoFalhaLogo.WithLogo == 0);
+
+var cenarioCopia = new CenarioLogos();
+Guid idCopiaAntigo = Guid.NewGuid();
+Guid idCopiaNovo = Guid.NewGuid();
+cenarioCopia.Store.Cache = new TrendingCache
+{
+    SourceHash = cenarioCopia.Hash,
+    UpdatedAt = logoAgora.AddHours(-1),
+    Items = new List<TrendingItem>
+    {
+        new()
+        {
+            MediaType = "movie",
+            TmdbId = 700,
+            ItemId = idCopiaAntigo.ToString("D"),
+            LogoAttemptedAt = logoAgora.AddDays(-2),
+        },
+    },
+};
+cenarioCopia.Lookup.RenamedItemIds[idCopiaAntigo.ToString("D")] =
+    idCopiaNovo.ToString("D");
+TrendingResponse respostaCopia = cenarioCopia.Service.GetCurrent(Guid.NewGuid());
+TrendingItem? itemCopia = cenarioCopia.Store.Cache!.Items.Single();
+Check("GetCurrent renomeia o item",
+    respostaCopia.Items.SequenceEqual(new[] { idCopiaNovo.ToString("D") }));
+Check("GetCurrent preserva a data no cache novo",
+    itemCopia.ItemId == idCopiaNovo.ToString("D") &&
+    itemCopia.LogoAttemptedAt is not null);
+
+var cenarioCacheNulo = new CenarioLogos();
+cenarioCacheNulo.Add(800, Guid.NewGuid(), hasLogo: false);
+cenarioCacheNulo.Store.Cache = new TrendingCache
+{
+    Items = new List<TrendingItem> { null! },
+};
+TrendingRefreshResult resultadoCacheNulo =
+    await cenarioCacheNulo.Service.RefreshAsync(
+        true,
+        CancellationToken.None);
+Check("cache com item nulo nao quebra",
+    resultadoCacheNulo.Reachable &&
+    cenarioCacheNulo.Logos.Requests.Count == 1);
+
+var configSemLogos = new PluginConfiguration
+{
+    TrendingEnabled = true,
+    TrendingUrl = "http://seerr:5055",
+    TrendingWindow = "week",
+    TrendingPages = 2,
+};
+var segredoSemLogos = new FakeSeerrApiKeyStore("chave-sem-logos");
+var lojaSemLogos = new MemoryTrendingCacheStore(new TrendingCache
+{
+    SourceHash = PluginConfiguration.TrendingSourceHash(
+        configSemLogos.TrendingUrl,
+        configSemLogos.TrendingWindow,
+        configSemLogos.TrendingPages,
+        segredoSemLogos.Key!),
+    UpdatedAt = logoAgora.AddHours(-1),
+    Items = new List<TrendingItem>
+    {
+        new() { MediaType = "movie", TmdbId = 900, ItemId = Guid.NewGuid().ToString("D") },
+    },
+});
+var servicoSemLogos = new TrendingService(
+    new FixedConfigurationProvider(configSemLogos),
+    new FakeSeerrClient(),
+    new FakeLookup(),
+    lojaSemLogos,
+    segredoSemLogos,
+    NullLogger<TrendingService>.Instance);
+TrendingRefreshResult resultadoSemLogos = await servicoSemLogos.RefreshAsync(
+    false,
+    CancellationToken.None);
+Check("cache fresco sem servico nao conta logo",
+    resultadoSemLogos.WithLogo is null);
+
+var configChave = new PluginConfiguration
+{
+    TrendingEnabled = true,
+    TrendingUrl = "http://seerr:5055",
+    TrendingWindow = "week",
+    TrendingPages = 2,
+};
+var seerrChave = new FakeSeerrClient
+{
+    Result = new SeerrTrendingFetchResult(),
+};
+var servicoChave = new TrendingService(
+    new FixedConfigurationProvider(configChave),
+    seerrChave,
+    new FakeLookup(),
+    new MemoryTrendingCacheStore(),
+    new FakeSeerrApiKeyStore("chave-3.2"),
+    NullLogger<TrendingService>.Instance);
+await servicoChave.RefreshAsync(true, CancellationToken.None);
+Check("config 3.2 usa a chave do arquivo proprio",
+    seerrChave.LastApiKey == "chave-3.2",
+    seerrChave.LastApiKey ?? "null");
+
 Console.WriteLine(failures == 0 ? "TODOS OS TESTES PASSARAM" : $"{failures} FALHARAM");
 return failures == 0 ? 0 : 1;
 
@@ -2803,6 +3247,8 @@ sealed class FakeSeerrClient : ISeerrClient
 
     public int Calls { get; private set; }
 
+    public string? LastApiKey { get; private set; }
+
     public Task<SeerrTrendingFetchResult> FetchTrendingAsync(
         string baseUrl,
         string apiKey,
@@ -2811,6 +3257,7 @@ sealed class FakeSeerrClient : ISeerrClient
         CancellationToken cancellationToken)
     {
         Calls++;
+        LastApiKey = apiKey;
         return Task.FromResult(Result);
     }
 }
@@ -3200,5 +3647,202 @@ sealed class FakeTrendingControllerService : ITrendingService
             Configured = true,
             Reachable = true,
         });
+    }
+}
+
+sealed class FixedTimeProvider : TimeProvider
+{
+    private readonly DateTimeOffset _now;
+
+    public FixedTimeProvider(DateTimeOffset now)
+    {
+        _now = now;
+    }
+
+    public override DateTimeOffset GetUtcNow() => _now;
+}
+
+sealed class FakeTrendingLogoService : ITrendingLogoService
+{
+    public HashSet<string> WithLogo { get; } =
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    public HashSet<Guid> FailFor { get; } = new HashSet<Guid>();
+
+    public List<Guid> Requests { get; } = new List<Guid>();
+
+    public bool HasLogo(string itemId) => WithLogo.Contains(itemId);
+
+    public Task<LogoRequestOutcome> RequestLogoAsync(
+        Guid itemId,
+        CancellationToken cancellationToken)
+    {
+        lock (Requests)
+        {
+            Requests.Add(itemId);
+        }
+
+        if (FailFor.Contains(itemId))
+        {
+            throw new InvalidOperationException("falha simulada");
+        }
+
+        return Task.FromResult(LogoRequestOutcome.Attempted);
+    }
+}
+
+sealed class CenarioLogos
+{
+    public CenarioLogos(TimeProvider? time = null)
+    {
+        Service = new TrendingService(
+            new FixedConfigurationProvider(Config),
+            Seerr,
+            Lookup,
+            Store,
+            Secrets,
+            Logger,
+            Logos,
+            time);
+    }
+
+    public PluginConfiguration Config { get; } = new PluginConfiguration
+    {
+        TrendingEnabled = true,
+        TrendingUrl = "http://seerr:5055",
+        TrendingWindow = "week",
+        TrendingPages = 2,
+        FetchMissingLogos = true,
+    };
+
+    public FakeLookup Lookup { get; } = new FakeLookup();
+
+    public FakeSeerrClient Seerr { get; } = new FakeSeerrClient();
+
+    public FakeSeerrApiKeyStore Secrets { get; } = new FakeSeerrApiKeyStore("chave-logos");
+
+    public MemoryTrendingCacheStore Store { get; } = new MemoryTrendingCacheStore();
+
+    public RecordingLogger<TrendingService> Logger { get; } =
+        new RecordingLogger<TrendingService>();
+
+    public FakeTrendingLogoService Logos { get; } = new FakeTrendingLogoService();
+
+    public TrendingService Service { get; }
+
+    public string Hash => PluginConfiguration.TrendingSourceHash(
+        Config.TrendingUrl,
+        Config.TrendingWindow,
+        Config.TrendingPages,
+        Secrets.Key!);
+
+    public void Add(int tmdbId, Guid itemId, bool hasLogo)
+    {
+        var candidates = Seerr.Result.Candidates.ToList();
+        candidates.Add(new TrendingCandidate
+        {
+            MediaType = "movie",
+            TmdbId = tmdbId,
+        });
+        Seerr.Result = new SeerrTrendingFetchResult
+        {
+            Candidates = candidates,
+        };
+
+        string item = itemId.ToString("D");
+        Lookup.FoundByTmdb[$"movie:{tmdbId}"] = item;
+        if (hasLogo)
+        {
+            Logos.WithLogo.Add(item);
+        }
+    }
+}
+
+public class FakeProviderManager : DispatchProxy
+{
+    public sealed record QueueCall(
+        Guid ItemId,
+        MetadataRefreshOptions Options,
+        RefreshPriority Priority);
+
+    public sealed record RemoteCall(BaseItem Item, RemoteImageQuery Query);
+
+    public sealed record SaveCall(BaseItem Item, string Url, ImageType Type);
+
+    public List<QueueCall> QueueRefreshes { get; } = new List<QueueCall>();
+
+    public List<RemoteCall> RemoteImageQueries { get; } = new List<RemoteCall>();
+
+    public List<SaveCall> SavedImages { get; } = new List<SaveCall>();
+
+    public IReadOnlyList<RemoteImageInfo> RemoteImages { get; set; } =
+        Array.Empty<RemoteImageInfo>();
+
+    public bool ThrowQueueRefresh { get; set; }
+
+    public bool ThrowRemoteImages { get; set; }
+
+    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+    {
+        ArgumentNullException.ThrowIfNull(targetMethod);
+
+        switch (targetMethod.Name)
+        {
+            case "QueueRefresh":
+                if (ThrowQueueRefresh)
+                {
+                    throw new InvalidOperationException("falha simulada");
+                }
+
+                QueueRefreshes.Add(new QueueCall(
+                    (Guid)args![0]!,
+                    (MetadataRefreshOptions)args[1]!,
+                    (RefreshPriority)args[2]!));
+                return null;
+            case "GetAvailableRemoteImages":
+                if (ThrowRemoteImages)
+                {
+                    throw new InvalidOperationException("falha simulada");
+                }
+
+                RemoteImageQueries.Add(new RemoteCall(
+                    (BaseItem)args![0]!,
+                    (RemoteImageQuery)args[1]!));
+                return Task.FromResult<IEnumerable<RemoteImageInfo>>(RemoteImages);
+            case "SaveImage" when args is { Length: 5 }:
+                SavedImages.Add(new SaveCall(
+                    (BaseItem)args[0]!,
+                    (string)args[1]!,
+                    (ImageType)args[2]!));
+                return Task.CompletedTask;
+            default:
+                throw new NotImplementedException(targetMethod.Name);
+        }
+    }
+}
+
+public class FakeDirectoryService : DispatchProxy
+{
+    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+    {
+        ArgumentNullException.ThrowIfNull(targetMethod);
+        throw new NotImplementedException(targetMethod.Name);
+    }
+}
+
+sealed class RecordingSeries : Series
+{
+    public int ImageUpdates { get; private set; }
+
+    public override Task UpdateToRepositoryAsync(
+        ItemUpdateType updateReason,
+        CancellationToken cancellationToken)
+    {
+        if (updateReason == ItemUpdateType.ImageUpdate)
+        {
+            ImageUpdates++;
+        }
+
+        return Task.CompletedTask;
     }
 }

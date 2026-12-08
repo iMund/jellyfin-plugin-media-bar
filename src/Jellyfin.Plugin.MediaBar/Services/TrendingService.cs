@@ -1,3 +1,4 @@
+using System.Globalization;
 using Jellyfin.Plugin.MediaBarPlus.Configuration;
 using Jellyfin.Plugin.MediaBarPlus.Model;
 using Microsoft.Extensions.Logging;
@@ -31,6 +32,8 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
         private readonly ITrendingCacheStore _store;
         private readonly ISeerrApiKeyStore _secrets;
         private readonly ILogger<TrendingService> _logger;
+        private readonly ITrendingLogoService? _logos;
+        private readonly TimeProvider _time;
         private readonly SemaphoreSlim _gate = new SemaphoreSlim(1, 1);
         private readonly object _cacheLock = new object();
         private bool _loaded;
@@ -42,7 +45,9 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
             ITrendingLibraryLookup lookup,
             ITrendingCacheStore store,
             ISeerrApiKeyStore secrets,
-            ILogger<TrendingService> logger)
+            ILogger<TrendingService> logger,
+            ITrendingLogoService? logos = null,
+            TimeProvider? timeProvider = null)
         {
             _configuration = configuration;
             _seerrClient = seerrClient;
@@ -50,6 +55,8 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
             _store = store;
             _secrets = secrets;
             _logger = logger;
+            _logos = logos;
+            _time = timeProvider ?? TimeProvider.System;
         }
 
         public TrendingResponse GetCurrent(Guid userId)
@@ -75,7 +82,7 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
                 if (cache is null ||
                     !TrendingCachePolicy.IsUsable(
                         cache.UpdatedAt,
-                        DateTimeOffset.UtcNow,
+                        _time.GetUtcNow(),
                         cache.SourceHash,
                         hash))
                 {
@@ -90,6 +97,12 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
 
                 foreach (TrendingItem cachedItem in cache.Items)
                 {
+                    if (cachedItem is null)
+                    {
+                        changed = true;
+                        continue;
+                    }
+
                     TrendingResolution resolution = _lookup.Resolve(cachedItem, userId);
 
                     if (resolution.Visibility == TrendingVisibility.Missing)
@@ -111,7 +124,8 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
                     if (resolution.ItemIdChanged)
                     {
                         changed = true;
-                        cacheItem = resolution.Item;
+                        cacheItem = resolution.Item!;
+                        cacheItem.LogoAttemptedAt = cachedItem.LogoAttemptedAt;
                     }
 
                     if (!seenCache.Add(cacheItem.ItemId))
@@ -191,7 +205,7 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
                     cache = _cache;
                 }
 
-                DateTimeOffset now = DateTimeOffset.UtcNow;
+                DateTimeOffset now = _time.GetUtcNow();
                 bool cacheMatches = cache is not null &&
                     string.Equals(cache.SourceHash, hash, StringComparison.Ordinal);
 
@@ -245,9 +259,11 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
                 var updated = new TrendingCache
                 {
                     SourceHash = hash,
-                    UpdatedAt = DateTimeOffset.UtcNow,
+                    UpdatedAt = _time.GetUtcNow(),
                     Items = matched.ToList(),
                 };
+
+                PreserveLogoAttempts(updated, cache);
 
                 lock (_cacheLock)
                 {
@@ -255,10 +271,101 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
                     PersistLocked(updated);
                 }
 
+                int? withLogo = null;
+                int logoRequests = 0;
+                int logoSkipped = 0;
+                int logoFailed = 0;
+
+                if (_logos is not null)
+                {
+                    Dictionary<string, bool> hasLogo = CountLogos(matched);
+                    withLogo = hasLogo.Values.Count(has => has);
+
+                    if (config.TrendingEnabled && config.FetchMissingLogos)
+                    {
+                        DateTimeOffset attemptAt = _time.GetUtcNow();
+                        DateTimeOffset dueBefore = attemptAt.AddDays(-7);
+                        var pending = new List<(TrendingItem Item, Guid Id)>();
+
+                        foreach (TrendingItem item in matched)
+                        {
+                            if (item is null || string.IsNullOrWhiteSpace(item.ItemId))
+                            {
+                                continue;
+                            }
+
+                            if (hasLogo.TryGetValue(item.ItemId, out bool present) && present)
+                            {
+                                continue;
+                            }
+
+                            if (item.LogoAttemptedAt is DateTimeOffset attempted &&
+                                attempted > dueBefore &&
+                                attempted <= attemptAt)
+                            {
+                                continue;
+                            }
+
+                            if (Guid.TryParse(item.ItemId, out Guid itemId))
+                            {
+                                pending.Add((item, itemId));
+                            }
+                        }
+
+                        await Parallel.ForEachAsync(
+                            pending,
+                            new ParallelOptions
+                            {
+                                MaxDegreeOfParallelism = 4,
+                                CancellationToken = cancellationToken,
+                            },
+                            async (request, token) =>
+                            {
+                                try
+                                {
+                                    LogoRequestOutcome outcome =
+                                        await _logos.RequestLogoAsync(request.Id, token)
+                                            .ConfigureAwait(false);
+
+                                    switch (outcome)
+                                    {
+                                        case LogoRequestOutcome.Attempted:
+                                            request.Item.LogoAttemptedAt = attemptAt;
+                                            Interlocked.Increment(ref logoRequests);
+                                            break;
+                                        case LogoRequestOutcome.Skipped:
+                                            Interlocked.Increment(ref logoSkipped);
+                                            break;
+                                        default:
+                                            Interlocked.Increment(ref logoFailed);
+                                            break;
+                                    }
+                                }
+                                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                                {
+                                    throw;
+                                }
+                                catch (Exception)
+                                {
+                                    Interlocked.Increment(ref logoFailed);
+                                }
+                            }).ConfigureAwait(false);
+
+                        lock (_cacheLock)
+                        {
+                            PersistLocked(updated);
+                        }
+                    }
+                }
+
                 _logger.LogInformation(
-                    "MediaBar trending: {Candidates} candidates, {Matched} matched.",
+                    "MediaBar trending: {Candidates} candidates, {Matched} matched, {WithLogo} with logo, {Requests} logo requests, {Skipped} skipped, {Failed} failed.",
                     fetched.Candidates.Count,
-                    matched.Count);
+                    matched.Count,
+                    withLogo?.ToString(CultureInfo.InvariantCulture) ?? "n/a",
+                    logoRequests,
+                    logoSkipped,
+                    logoFailed);
 
                 return new TrendingRefreshResult
                 {
@@ -266,6 +373,7 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
                     Reachable = true,
                     Candidates = fetched.Candidates.Count,
                     Matched = matched.Count,
+                    WithLogo = withLogo,
                     UpdatedAt = updated.UpdatedAt,
                 };
             }
@@ -282,6 +390,76 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
             {
                 _gate.Release();
             }
+        }
+
+        private Dictionary<string, bool> CountLogos(IReadOnlyList<TrendingItem> items)
+        {
+            var result = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (TrendingItem item in items)
+            {
+                if (item is null || string.IsNullOrWhiteSpace(item.ItemId))
+                {
+                    continue;
+                }
+
+                bool hasLogo = false;
+                try
+                {
+                    hasLogo = _logos!.HasLogo(item.ItemId);
+                }
+                catch (Exception)
+                {
+                    hasLogo = false;
+                }
+
+                result[item.ItemId] = hasLogo;
+            }
+
+            return result;
+        }
+
+        private static void PreserveLogoAttempts(
+            TrendingCache updated,
+            TrendingCache? previous)
+        {
+            if (previous?.Items is null)
+            {
+                return;
+            }
+
+            var dates = new Dictionary<string, DateTimeOffset>(
+                StringComparer.OrdinalIgnoreCase);
+
+            foreach (TrendingItem oldItem in previous.Items)
+            {
+                if (oldItem is null || oldItem.LogoAttemptedAt is null)
+                {
+                    continue;
+                }
+
+                dates[LogoKey(oldItem)] = oldItem.LogoAttemptedAt.Value;
+            }
+
+            if (dates.Count == 0)
+            {
+                return;
+            }
+
+            foreach (TrendingItem item in updated.Items)
+            {
+                if (item is not null &&
+                    dates.TryGetValue(LogoKey(item), out DateTimeOffset attemptedAt))
+                {
+                    item.LogoAttemptedAt = attemptedAt;
+                }
+            }
+        }
+
+        private static string LogoKey(TrendingItem item)
+        {
+            return (item.MediaType ?? string.Empty) + ":" +
+                item.TmdbId.ToString(CultureInfo.InvariantCulture);
         }
 
         private void EnsureLoadedLocked()

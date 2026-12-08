@@ -27,6 +27,9 @@ namespace Jellyfin.Plugin.MediaBarPlus.Model
 
         [JsonPropertyName("itemId")]
         public string ItemId { get; set; } = string.Empty;
+
+        [JsonPropertyName("logoAttemptedAt")]
+        public DateTimeOffset? LogoAttemptedAt { get; set; }
     }
 
     public enum TrendingVisibility
@@ -141,6 +144,9 @@ namespace Jellyfin.Plugin.MediaBarPlus.Model
 
         [JsonPropertyName("matched")]
         public int Matched { get; set; }
+
+        [JsonPropertyName("withLogo")]
+        public int? WithLogo { get; set; }
 
         [JsonPropertyName("updatedAt")]
         public DateTimeOffset? UpdatedAt { get; set; }

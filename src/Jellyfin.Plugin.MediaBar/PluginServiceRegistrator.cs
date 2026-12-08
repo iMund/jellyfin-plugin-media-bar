@@ -32,6 +32,8 @@ namespace Jellyfin.Plugin.MediaBarPlus
             serviceCollection.AddSingleton<ITrendingLibraryLookup, JellyfinTrendingLibraryLookup>();
             serviceCollection.AddSingleton<ITrendingCacheStore, FileTrendingCacheStore>();
             serviceCollection.AddSingleton<ISeerrApiKeyStore, SeerrApiKeyStore>();
+            serviceCollection.AddSingleton(TimeProvider.System);
+            serviceCollection.AddSingleton<ITrendingLogoService, JellyfinTrendingLogoService>();
             serviceCollection.AddSingleton<ITrendingService, TrendingService>();
         }
     }

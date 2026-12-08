@@ -10,7 +10,7 @@ const CONFIG = {
       '<svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet" viewBox="0 0 145 140" width="20" height="18"><path fill="#0fc755" d="M47.4 35.342c-13.607-7.935-12.32-25.203 2.097-31.88 26.124-6.531 29.117 13.78 22.652 30.412-6.542 24.11 18.095 23.662 19.925 10.067 3.605-18.412 19.394-26.695 31.67-16.359 12.598 12.135 7.074 36.581-17.827 34.187-16.03-1.545-19.552 19.585.839 21.183 32.228 1.915 42.49 22.167 31.04 35.865-15.993 15.15-37.691-4.439-45.512-19.505-6.8-9.307-17.321.11-13.423 6.502 12.983 19.465 2.923 31.229-10.906 30.62-13.37-.85-20.96-9.06-13.214-29.15 3.897-12.481-8.595-15.386-16.57-5.45-11.707 19.61-28.865 13.68-33.976 4.19-3.243-7.621-2.921-25.846 24.119-23.696 16.688 4.137 11.776-12.561-.63-13.633-9.245-.443-30.501-7.304-22.86-24.54 7.34-11.056 24.958-11.768 33.348 6.293 3.037 4.232 8.361 11.042 18.037 5.033 3.51-5.197 1.21-13.9-8.809-20.135z"/></svg>',
   },
   // ms each slide is shown before advancing. 12000 = 12s.
-  shuffleInterval: 12000,
+  shuffleInterval: 5000,
   // ms between retries when waiting on Jellyfin. 250-1000.
   retryInterval: 500,
   // px of horizontal travel before a swipe counts. Lower = twitchier.
@@ -587,6 +587,15 @@ const setConfig = (patch) => {
     const wasRunning = Boolean(timer.timerId || timer.resumeId);
     timer.setInterval(CONFIG.shuffleInterval);
     if (wasRunning) SlideshowManager.setProgressRunning(true);
+  }
+
+  if (changed.includes("syncPageBackdrop")) {
+    if (CONFIG.syncPageBackdrop) PageBackdrop.update(PageBackdrop.lastItemId);
+    else PageBackdrop.clear();
+  }
+
+  if (changed.includes("slideAnimationEnabled")) {
+    SlideshowManager.applyAnimationPreference();
   }
 
   if (changed.some((key) => STRUCTURAL_CONFIG_KEYS.has(key))) {
@@ -2342,116 +2351,158 @@ const VisibilityObserver = {
 
 const PageBackdrop = {
   LAYER_CLASS: "slideshow-page-backdrop",
+  FILL_CLASS: "slideshow-page-backdrop-fill",
+  ACTIVE_CLASS: "mediabar-page-backdrop-active",
   observer: null,
+  scheduled: false,
   isWriting: false,
+  lastItemId: null,
   currentItemId: null,
+  preloadToken: 0,
 
-  surface: null,
-  prevInlineImage: null,
-  addedWithBackdrop: false,
-
-  getSurface() {
-    const bg = document.querySelector(".backgroundContainer");
-    if (!bg) return null;
-    if (document.querySelector(".backdropContainer .backdropImage")) return null;
-    return bg;
+  backgroundContainer() {
+    return document.querySelector(".backgroundContainer");
   },
 
-  updateSurface(surface, itemId, src) {
-    if (this.surface !== surface) {
-      this.surface = surface;
-      this.prevInlineImage = surface.style.backgroundImage || "";
-      this.addedWithBackdrop = !surface.classList.contains("withBackdrop");
-    }
-    if (this.currentItemId === itemId) return;
-
-    surface.style.backgroundImage = `url("${src.replace(/"/g, "%22")}")`;
-    surface.classList.add("withBackdrop");
-    this.currentItemId = itemId;
+  slidesContainer() {
+    return document.getElementById("slides-container");
   },
 
-  restoreSurface() {
-    if (!this.surface) return;
-    if (this.prevInlineImage) {
-      this.surface.style.backgroundImage = this.prevInlineImage;
-    } else {
-      this.surface.style.removeProperty("background-image");
-    }
-
-    if (this.addedWithBackdrop) {
-      this.surface.classList.remove("withBackdrop");
-    }
-    this.surface = null;
-    this.prevInlineImage = null;
-    this.addedWithBackdrop = false;
-  },
-
-  getOrCreateContainer() {
-    let container = document.querySelector(".backdropContainer");
-    if (!container) {
-      container = SlideUtils.createElement("div", {
-        className: "backdropContainer",
-      });
-      document.body.insertBefore(container, document.body.firstChild);
-    }
-    return container;
+  activeSlide() {
+    return this.slidesContainer()?.querySelector(".slide.active") || null;
   },
 
   getOrCreateLayer(container) {
-    let layer = container.querySelector(`.${this.LAYER_CLASS}`);
-    if (!layer || !layer.isConnected) {
+    let layer = container.querySelector(`:scope > .${this.LAYER_CLASS}`);
+    if (!layer) {
       layer = SlideUtils.createElement("div", {
-        className: `backdropImage ${this.LAYER_CLASS}`,
+        className: this.LAYER_CLASS,
       });
       container.appendChild(layer);
     }
     return layer;
   },
 
-  removeRotatorLayers(container) {
-    const layers = container.querySelectorAll(".backdropImage");
-    layers.forEach((layer) => {
-      if (!layer.classList.contains(this.LAYER_CLASS)) {
-        layer.remove();
-      }
-    });
+  getOrCreateFill(container) {
+    let fill = container.querySelector(`:scope > .${this.FILL_CLASS}`);
+    if (!fill) {
+      fill = SlideUtils.createElement("div", {
+        className: this.FILL_CLASS,
+      });
+      container.prepend(fill);
+    }
+    return fill;
+  },
 
-    const slideshowLayer = container.querySelector(`.${this.LAYER_CLASS}`);
-    if (slideshowLayer && slideshowLayer !== container.lastElementChild) {
-      container.appendChild(slideshowLayer);
+  getOrCreateFillIfPossible() {
+    const container = this.slidesContainer();
+    return container ? this.getOrCreateFill(container) : null;
+  },
+
+  syncGeometry(layer, fill) {
+    const slide = this.activeSlide();
+    const backdrop = slide?.querySelector(".backdrop");
+    const position = backdrop
+      ? getComputedStyle(backdrop).objectPosition
+      : "center 20%";
+
+    layer.style.backgroundPosition = position;
+    if (!fill) return;
+
+    fill.style.backgroundPosition = position;
+    fill.classList.toggle(
+      "with-video",
+      Boolean(backdrop?.classList.contains("with-video")),
+    );
+
+    if (CONFIG.slideAnimationEnabled) {
+      fill.style.animationDuration = `${SlideshowManager.slideAnimationDurationMs()}ms`;
     }
   },
 
-  startObserver(container) {
+  syncLayerOpacity(layer) {
+    const jellyfinBackdrop = document.querySelector(
+      ".backdropContainer .backdropImage",
+    );
+    layer.style.opacity = jellyfinBackdrop ? "1" : "0.86";
+  },
+
+  restartFillAnimation(fill) {
+    fill.classList.remove("animate");
+    if (!CONFIG.slideAnimationEnabled) return;
+
+    void fill.offsetWidth;
+    fill.classList.add("animate");
+  },
+
+  startObserver() {
     if (this.observer) return;
 
-    this.observer = new MutationObserver(() => {
-
-      if (this.isWriting) return;
-
-      this.isWriting = true;
-      try {
-        this.removeRotatorLayers(container);
-      } finally {
-        this.isWriting = false;
-      }
+    this.observer = new MutationObserver(() => this.schedule());
+    this.observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["class"],
     });
-
-    this.observer.observe(container, { childList: true });
   },
 
   stopObserver() {
-    if (!this.observer) return;
-    this.observer.disconnect();
+    this.observer?.disconnect();
     this.observer = null;
+    this.scheduled = false;
   },
 
-  update(itemId) {
-    if (!CONFIG.syncPageBackdrop) return;
+  schedule() {
+    if (this.scheduled || this.isWriting) return;
+    this.scheduled = true;
+
+    const run = () => {
+      if (!this.scheduled) return;
+      this.scheduled = false;
+      this.repair();
+    };
+
+    requestAnimationFrame(run);
+    setTimeout(run, 250);
+  },
+
+  repair() {
+    if (!CONFIG.syncPageBackdrop || !isHomeVisible()) return;
+    if (!this.lastItemId) return;
+
+    const container = this.backgroundContainer();
+    if (!container) return;
+
+    const layer = container.querySelector(`:scope > .${this.LAYER_CLASS}`);
+    const slides = this.slidesContainer();
+    const fill = slides?.querySelector(`:scope > .${this.FILL_CLASS}`);
+
+    if (!layer || (slides && !fill)) {
+      this.update(this.lastItemId, { restart: false });
+      return;
+    }
+
+    this.syncLayerOpacity(layer);
+    this.syncGeometry(layer, fill);
+  },
+
+  update(itemId, { restart = true } = {}) {
+    if (!CONFIG.syncPageBackdrop) {
+      this.clear();
+      return;
+    }
+
+    if (!isHomeVisible() || !itemId) {
+      this.clear();
+      return;
+    }
 
     const item = STATE.slideshow.loadedItems[itemId];
-
-    if (!item) return;
+    if (!item) {
+      this.clear();
+      return;
+    }
 
     const src = SlideCreator.buildImageUrl(
       item,
@@ -2459,57 +2510,75 @@ const PageBackdrop = {
       0,
       STATE.jellyfinData.serverAddress,
       60,
+      SlideCreator.backdropMaxWidth(),
     );
-    if (!src) return;
-
-    const surface = this.getSurface();
-    if (surface) {
-      this.updateSurface(surface, itemId, src);
+    if (!src) {
+      this.clear();
       return;
     }
 
-    const container = this.getOrCreateContainer();
+    const container = this.backgroundContainer();
+    if (!container) {
+      this.clear();
+      return;
+    }
+
+    this.lastItemId = itemId;
+    const shouldRestart = restart && this.currentItemId !== itemId;
 
     this.isWriting = true;
+    let layer;
+    let fill;
     try {
-      const layer = this.getOrCreateLayer(container);
+      layer = this.getOrCreateLayer(container);
+      fill = this.getOrCreateFillIfPossible();
 
-      if (this.currentItemId !== itemId || layer.style.backgroundImage === "") {
-        layer.style.backgroundImage = `url("${src.replace(/"/g, "%22")}")`;
-        layer.classList.remove("backdropImageFadeIn");
+      const url = `url("${src.replace(/"/g, "%22")}")`;
+      layer.style.backgroundImage = url;
+      if (fill) fill.style.backgroundImage = url;
 
-        void layer.offsetWidth;
-        layer.classList.add("backdropImageFadeIn");
-        this.currentItemId = itemId;
-      }
-
-      this.removeRotatorLayers(container);
+      this.syncGeometry(layer, fill);
+      this.syncLayerOpacity(layer);
     } finally {
       this.isWriting = false;
     }
 
-    document
-      .querySelector(".backgroundContainer")
-      ?.classList.add("withBackdrop");
-    this.startObserver(container);
+    this.currentItemId = itemId;
+
+    if (fill) {
+      if (shouldRestart) this.restartFillAnimation(fill);
+      else if (CONFIG.slideAnimationEnabled) fill.classList.add("animate");
+    }
+
+    this.startObserver();
+
+    const token = ++this.preloadToken;
+    const image = new Image();
+    image.onload = () => {
+      if (token !== this.preloadToken || this.currentItemId !== itemId) {
+        return;
+      }
+      document.body.classList.add(this.ACTIVE_CLASS);
+    };
+    image.onerror = () => {
+      if (token === this.preloadToken) this.clear();
+    };
+    image.src = src;
   },
 
   clear() {
     this.stopObserver();
+    this.preloadToken++;
     this.currentItemId = null;
 
-    if (this.surface) {
-      this.restoreSurface();
-      return;
-    }
+    document.querySelectorAll(`.${this.LAYER_CLASS}`).forEach((layer) => {
+      layer.remove();
+    });
+    document.querySelectorAll(`.${this.FILL_CLASS}`).forEach((fill) => {
+      fill.remove();
+    });
 
-    const slideshowLayer = document.querySelector(`.${this.LAYER_CLASS}`);
-    if (!slideshowLayer) return;
-
-    slideshowLayer.remove();
-    document
-      .querySelector(".backgroundContainer")
-      ?.classList.remove("withBackdrop");
+    document.body.classList.remove(this.ACTIVE_CLASS);
   },
 };
 
@@ -2517,7 +2586,16 @@ let slideBuildCounter = 0;
 
 const SlideCreator = {
 
-  buildImageUrl(item, imageType, index, serverAddress, quality) {
+  backdropMaxWidth() {
+    const dpr = window.devicePixelRatio || 1;
+    const target = Math.max(
+      window.innerWidth,
+      (window.innerHeight * 16) / 9,
+    );
+    return Math.min(3840, Math.max(320, Math.ceil(target * dpr * 1.1)));
+  },
+
+  buildImageUrl(item, imageType, index, serverAddress, quality, maxWidth) {
     const itemId = item.Id;
     let tag = null;
 
@@ -2548,13 +2626,21 @@ const SlideCreator = {
       baseUrl = `${serverAddress}/Items/${itemId}/Images/${imageType}`;
     }
 
-    if (tag) {
-      const qualityParam = quality !== undefined ? `&quality=${quality}` : "";
-      return `${baseUrl}?tag=${tag}${qualityParam}`;
-    } else {
-      const qualityParam = quality !== undefined ? quality : 90;
-      return `${baseUrl}?quality=${qualityParam}`;
+    const qualityParam =
+      quality !== undefined ? `&quality=${quality}` : "";
+    let url = tag
+      ? `${baseUrl}?tag=${tag}${qualityParam}`
+      : `${baseUrl}?quality=${quality !== undefined ? quality : 90}`;
+
+    if (
+      imageType === "Backdrop" &&
+      Number.isFinite(maxWidth) &&
+      maxWidth > 0
+    ) {
+      url += `&maxWidth=${Math.round(maxWidth)}`;
     }
+
+    return url;
   },
 
   selectTrailerVideoId(remoteTrailers) {
@@ -2661,12 +2747,24 @@ const SlideCreator = {
 
     const backdrop = SlideUtils.createElement("img", {
       className: "backdrop high-quality",
-      src: this.buildImageUrl(item, "Backdrop", 0, serverAddress, 60),
+      src: this.buildImageUrl(
+        item,
+        "Backdrop",
+        0,
+        serverAddress,
+        60,
+        this.backdropMaxWidth(),
+      ),
       alt: "",
 
       "aria-hidden": "true",
       loading: "eager",
     });
+
+    const backdropMedia = SlideUtils.createElement("div", {
+      className: "backdrop-media",
+    });
+    backdropMedia.appendChild(backdrop);
 
     const backdropOverlay = SlideUtils.createElement("div", {
       className: "backdrop-overlay",
@@ -2700,7 +2798,7 @@ const SlideCreator = {
       }
     }
 
-    backdropContainer.append(backdrop, backdropOverlay);
+    backdropContainer.append(backdropMedia, backdropOverlay);
 
     const logo = SlideUtils.createElement("img", {
       className: "logo high-quality",
@@ -3612,6 +3710,34 @@ const SlideshowManager = {
     );
   },
 
+  slideAnimationDurationMs() {
+    return (
+      Math.max(0, Number(CONFIG.shuffleInterval) || 0) +
+      Math.max(0, Number(CONFIG.fadeTransitionDuration) || 0)
+    );
+  },
+
+  updateAnimationPlayState() {
+    const paused = !this.isProgressAllowed();
+    document
+      .getElementById("slides-container")
+      ?.classList.toggle("animations-paused", paused);
+  },
+
+  applyAnimationPreference() {
+    if (CONFIG.slideAnimationEnabled) return;
+
+    const slide = document.querySelector("#slides-container .slide.active");
+    [
+      slide?.querySelector(".backdrop"),
+      slide?.querySelector(".backdrop-media"),
+      slide?.querySelector(".logo"),
+      document.querySelector(".slideshow-page-backdrop-fill"),
+    ]
+      .filter(Boolean)
+      .forEach((element) => element.classList.remove("animate"));
+  },
+
   canAutoAdvance() {
     return (
       this.isProgressAllowed() &&
@@ -3628,6 +3754,7 @@ const SlideshowManager = {
   },
 
   syncAutoAdvance() {
+    this.updateAnimationPlayState();
     if (!STATE.slideshow.slideInterval) return;
     if (this.canAutoAdvance()) {
       STATE.slideshow.slideInterval.resume();
@@ -3698,6 +3825,7 @@ const SlideshowManager = {
   },
 
   setProgressRunning(running) {
+    this.updateAnimationPlayState();
     if (!isMarqueeLayout()) return;
 
     const bar = document.querySelector(".slide.active .spec-progress");
@@ -4044,9 +4172,39 @@ const SlideshowManager = {
       }
     }
 
+    const backdrop = build.slide.querySelector(".backdrop");
+    const backdropMedia = build.slide.querySelector(".backdrop-media");
+    const logo = build.slide.querySelector(".logo");
+    const animationDuration = this.slideAnimationDurationMs();
+
+    [backdrop, backdropMedia, logo].forEach((element) => {
+      element?.classList.remove("animate");
+    });
+
     if (CONFIG.slideAnimationEnabled) {
-      build.slide.querySelector(".backdrop")?.classList.add("animate");
-      build.slide.querySelector(".logo")?.classList.add("animate");
+      if (backdrop) {
+        backdrop.style.animationDuration = `${animationDuration}ms`;
+        backdrop.style.setProperty(
+          "--ken-burns-duration",
+          `${animationDuration}ms`,
+        );
+      }
+      void build.slide.offsetWidth;
+      [backdrop, backdropMedia, logo].forEach((element) => {
+        element?.classList.add("animate");
+      });
+
+      if (backdropMedia) {
+        backdropMedia.addEventListener(
+          "animationend",
+          (event) => {
+            if (event.animationName === "frostedGlass") {
+              backdropMedia.classList.remove("animate");
+            }
+          },
+          { once: true },
+        );
+      }
     }
 
     const itemId = build.itemId;
@@ -4068,6 +4226,7 @@ const SlideshowManager = {
     this.updateDots();
     this.resetProgress(build.slide);
     PageBackdrop.update(itemId);
+    this.updateAnimationPlayState();
     this.preloadAdjacentSlides(index, {
       generation: STATE.slideshow.dataGeneration,
       epoch: STATE.slideshow.visibilityEpoch,
@@ -5606,6 +5765,10 @@ const ConfigPage = {
       setValue("txtVersionString", config.VersionString);
 
       setChecked("chkTrendingEnabled", config.TrendingEnabled);
+      setChecked(
+        "chkFetchMissingLogos",
+        config.FetchMissingLogos !== false,
+      );
       setValue("txtTrendingUrl", config.TrendingUrl || "");
       if (secrets === null) {
         this.applySecretsError(page);
@@ -5678,6 +5841,7 @@ const ConfigPage = {
       AvatarsPlaylist: value("txtAvatarsPlaylist"),
       VersionString: value("txtVersionString"),
       TrendingEnabled: checked("chkTrendingEnabled"),
+      FetchMissingLogos: checked("chkFetchMissingLogos"),
       TrendingUrl: value("txtTrendingUrl").trim(),
       TrendingWindow: value("selTrendingWindow") === "week" ? "week" : "day",
       TrendingPages: Number.isFinite(pages) ? Math.min(Math.max(pages, 1), 5) : 3,
@@ -5891,9 +6055,13 @@ const ConfigPage = {
 
       const candidates = Number(result.candidates) || 0;
       const matched = Number(result.matched) || 0;
+      const logoPart =
+        typeof result.withLogo === "number" && Number.isFinite(result.withLogo)
+          ? `, ${result.withLogo} with logo`
+          : "";
       this.setTestStatus(
         page,
-        `${candidates} trending, ${matched} in your library.`,
+        `${candidates} trending, ${matched} in your library${logoPart}.`,
         "ok",
       );
     } finally {

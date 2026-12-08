@@ -406,7 +406,9 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
 
         public static bool IsFresh(DateTimeOffset updatedAt, DateTimeOffset now)
         {
-            return updatedAt != default && now - updatedAt < FreshFor;
+            return updatedAt != default &&
+                updatedAt <= now &&
+                now - updatedAt < FreshFor;
         }
 
         public static bool IsUsable(
@@ -416,6 +418,7 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
             string? currentHash)
         {
             return updatedAt != default &&
+                updatedAt <= now &&
                 !string.IsNullOrEmpty(cachedHash) &&
                 string.Equals(cachedHash, currentHash, StringComparison.Ordinal) &&
                 now - updatedAt < UsableFor;

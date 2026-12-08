@@ -731,6 +731,78 @@ const SCENARIOS = {
     write(true, {});
   },
 
+  "aba trending traz a opcao de logos": async () => {
+    await waitFor(
+      () => document.querySelector("[data-id=chkFetchMissingLogos]") !== null,
+      4000,
+      "checkbox de logos",
+    );
+
+    const checkbox = document.querySelector("[data-id=chkFetchMissingLogos]");
+    assert.equal(checkbox.checked, true, "logos ligados por padrao");
+    assert.equal(
+      checkbox.getAttribute("aria-label"),
+      "Fetch missing logos",
+      "rotulo do checkbox",
+    );
+    assert.equal(
+      checkbox
+        .closest(".mediaBarSwitchRow")
+        .querySelector(".mediaBarHint")
+        .textContent.trim(),
+      "Only downloads images that are missing. Existing images are never replaced.",
+      "hint do checkbox",
+    );
+    write(true, {});
+  },
+
+  "salvar guarda a opcao de logos": async () => {
+    await waitFor(
+      () =>
+        document.querySelector("[data-id=numShuffleInterval]").value === "4321",
+      4000,
+      "formulario preenchido",
+    );
+
+    document.querySelector("[data-id=chkFetchMissingLogos]").checked = false;
+    const save = document.querySelector("#saveConfig");
+    await waitFor(() => !save.disabled, 4000, "save habilitado");
+    save.click();
+    await waitFor(() => window.__saved.length === 1, 4000, "envio");
+
+    assert.equal(
+      window.__saved[0].config.FetchMissingLogos,
+      false,
+      "opcao de logos nao foi salva",
+    );
+    write(true, {});
+  },
+
+  "teste com sucesso mostra com logo": async () => {
+    await waitFor(
+      () => !document.querySelector("#testTrending").disabled,
+      4000,
+      "teste habilitado",
+    );
+
+    window.__ajaxResult = {
+      configured: true,
+      reachable: true,
+      candidates: 20,
+      matched: 5,
+      withLogo: 3,
+    };
+    document.querySelector("#testTrending").click();
+    await waitFor(
+      () =>
+        document.querySelector("#trendingTestStatus").textContent ===
+        "20 trending, 5 in your library, 3 with logo.",
+      4000,
+      "status com logo",
+    );
+    write(true, {});
+  },
+
   "teste com trending desligado avisa que esta desligado": async () => {
     await waitFor(
       () => !document.querySelector("#testTrending").disabled,
