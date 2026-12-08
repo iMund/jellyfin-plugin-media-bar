@@ -498,7 +498,7 @@ segurança. Sem commit, push ou release neste ciclo.
   `meta.json` e DLL em 3.4.0.0, mesmo GUID, mesmo nome e mesma DLL.
 - Testes antigos alterados: só os números de versão e a contagem de abas
   (3 → 4), porque a aba Layout é nova.
-- Sem commit, push ou release neste ciclo.
+- Publicação em 08/12/2026: ver seção 14.
 
 ## 13. Validação do dono (08/12/2026)
 
@@ -514,4 +514,17 @@ MD5 `c0e7f7f99e265bd0c535b1828ca67156`, um reinício:
 - Nenhum erro no log além do aviso esperado de File Transformation ausente.
 - Pendente: conferência visual da aba Layout no navegador, pelo dono.
 
-Commit, push e release da 3.4.0.0 seguem parados até o ok do dono.
+Commit, push e release da 3.4.0.0 autorizados pelo dono em 08/12/2026.
+
+## 14. Publicação (08/12/2026)
+
+- Commit de código, testes e plano: `b0179e5` — “3.4.0.0: layout por aparelho” (12 arquivos).
+- Tag anotada `v3.4.0.0` em `b0179e5`, enviada para `origin` junto com `main`.
+- Release: https://github.com/iMund/jellyfin-plugin-media-bar/releases/tag/v3.4.0.0
+- Asset `MediaBarPlus-12.0.0.zip`, 120.063 bytes; MD5
+  `c0e7f7f99e265bd0c535b1828ca67156`, SHA256
+  `4ba5b58368e8a1eb38d5eefcb69e0324a864d6e2f3b451ed73271eaba4827157`;
+  baixado de volta e conferido byte a byte com o zip testado.
+- `manifest.json` com a entrada 3.4.0.0 (checksum MD5, link do asset e changelog).
+- Fora do commit: `planos/mockup-aba-layout.html`, `planos/mockup-aba-layout.png`,
+  `planos/mockup-painel-moonbase.html` e `planos/mockup-trending.html`.
