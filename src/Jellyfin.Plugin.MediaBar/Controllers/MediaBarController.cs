@@ -84,7 +84,7 @@ namespace Jellyfin.Plugin.MediaBarPlus.Controllers
         {
             MediaBarPlugin.WarnIfOriginalInstalled(_pluginManager, _logger);
 
-            return Ok(MediaBarPlugin.Instance.Configuration.WebConfig);
+            return Ok(MediaBarPlugin.GetConfiguration().WebConfig);
         }
 
         [Authorize]

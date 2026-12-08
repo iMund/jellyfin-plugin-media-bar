@@ -54,6 +54,17 @@ const SCENARIOS = {
     );
 
     assert.equal(
+      document.querySelector(".mediaBarTitle").textContent,
+      "Media Bar Plus settings",
+      "titulo da pagina",
+    );
+    assert.equal(
+      document.querySelector(".mediaBarBrandName").textContent,
+      "Media Bar Plus",
+      "marca da pagina",
+    );
+
+    assert.equal(
       document.querySelector("[data-id=enabledSelect]").value,
       "Enabled",
       "select Enabled",
@@ -619,6 +630,41 @@ const SCENARIOS = {
         .textContent.includes("5 in your library"),
       true,
       "contador da biblioteca",
+    );
+    write(true, {});
+  },
+
+  "teste com trending desligado avisa que esta desligado": async () => {
+    await waitFor(
+      () => !document.querySelector("#testTrending").disabled,
+      4000,
+      "teste habilitado",
+    );
+
+    document.querySelector("[data-id=chkTrendingEnabled]").checked = false;
+    window.__ajaxResult = {
+      configured: true,
+      reachable: true,
+      candidates: 20,
+      matched: 5,
+    };
+    document.querySelector("#testTrending").click();
+    await waitFor(
+      () =>
+        document.querySelector("#trendingTestStatus").textContent ===
+        "Connection OK. Trending is off.",
+      4000,
+      "aviso de trending desligado",
+    );
+    assert.equal(
+      window.__saved[0].config.TrendingEnabled,
+      false,
+      "config salva com o trending desligado",
+    );
+    assert.equal(
+      document.querySelector("#trendingTestStatus").dataset.state,
+      "ok",
+      "estado do aviso",
     );
     write(true, {});
   },

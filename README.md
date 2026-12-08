@@ -1,4 +1,4 @@
-<h1 align="center">Media Bar+</h1>
+<h1 align="center">Media Bar Plus</h1>
 <h2 align="center">A Jellyfin Plugin</h2>
 <p align="center">
 	<img alt="Logo" src="src/logo.png" />
@@ -16,25 +16,25 @@ Based on the original Media Bar by [MakD](https://github.com/MakD/Jellyfin-Media
 
 ## Before you install
 
-- **Uninstall the original Media Bar.** Media Bar+ and the original both change the Jellyfin home screen and cannot run together. Settings from the original or from the old fork are not migrated: note the Seerr URL and API key before switching.
-- **Install File Transformation.** Media Bar+ needs [File Transformation](https://github.com/IAmParadox27/jellyfin-plugin-file-transformation) `3.0.3.0` or newer, installed and enabled. Without it, the bar does not appear.
+- **Uninstall the original Media Bar.** Media Bar Plus and the original both change the Jellyfin home screen and cannot run together. Settings from the original Media Bar or from the old fork are not migrated; settings from Media Bar Plus 3.1.0.0 are kept. Note the Seerr URL and API key before switching.
+- **Install File Transformation.** Media Bar Plus needs [File Transformation](https://github.com/IAmParadox27/jellyfin-plugin-file-transformation) `3.0.3.0` or newer, installed and enabled. Without it, the bar does not appear.
 
 ## Reporting Issues
 
-Report issues with Media Bar+ on [this repository](https://github.com/iMund/jellyfin-plugin-media-bar/issues).
+Report issues with Media Bar Plus on [this repository](https://github.com/iMund/jellyfin-plugin-media-bar/issues).
 
 ## Installation
 
 ### Prerequisites
 - Jellyfin `12.0` or newer. This package targets `12.0.0.0`.
-- [File Transformation](https://github.com/IAmParadox27/jellyfin-plugin-file-transformation) `3.0.3.0` or newer, installed and enabled. Media Bar+ is injected into the Jellyfin web page through it. Without File Transformation the bar does not appear.
+- [File Transformation](https://github.com/IAmParadox27/jellyfin-plugin-file-transformation) `3.0.3.0` or newer, installed and enabled. Media Bar Plus is injected into the Jellyfin web page through it. Without File Transformation the bar does not appear.
 
 ### Installing from the catalog
 1. Uninstall the original Media Bar from Dashboard > Plugins and restart Jellyfin.
 2. Install File Transformation and restart Jellyfin.
 3. Open Dashboard > Plugins > Repositories and add:
    `https://raw.githubusercontent.com/iMund/jellyfin-plugin-media-bar/main/manifest.json`
-4. Open the catalog, select Media Bar+ and install it.
+4. Open the catalog, select Media Bar Plus and install it.
 5. Restart Jellyfin and refresh the web page with the cache disabled.
 
 The catalog installs the plugin into a folder owned by the Jellyfin user and checks the checksum of the zip.
@@ -44,20 +44,20 @@ If you prefer to install by hand:
 1. Download `MediaBarPlus-12.0.0.zip` from the releases page, or build it with `./empacotar.sh`.
 2. Stop Jellyfin.
 3. Uninstall the original Media Bar from Dashboard > Plugins, or move its folder out of the plugins folder. Also move any old fork folder (`Media Bar_*` or `MediaBar_*`): those builds use another plugin ID, but they change the same home screen.
-4. Create a folder named `Media Bar+_3.1.0.0` and extract the zip into it. The zip has the DLL, `meta.json` and the logo at the root.
+4. Create a folder named `Media Bar Plus_3.1.1.0` and extract the zip into it. The zip has the DLL, `meta.json` and the logo at the root.
 5. Start Jellyfin and refresh the web page with the cache disabled.
 
-Settings are not migrated from the original Media Bar or from the old fork. Configure the bar again and paste the Seerr API key. The old configuration file is left untouched.
+Settings from the original Media Bar or from the old fork are not migrated; settings from Media Bar Plus 3.1.0.0 are kept. Configure the bar again only if you came from those builds and paste the Seerr API key. The old configuration file is left untouched.
 
 **File ownership.** When installing by hand, the plugin folder must have the same owner as the `plugins` folder. Jellyfin writes `meta.json` inside plugin folders at startup; if it cannot, the server does not finish starting and answers 503. On Linux, with the server stopped:
 
 ```
-sudo chown -R --reference=plugins "plugins/Media Bar+_<version>"
+sudo chown -R --reference=plugins "plugins/Media Bar Plus_<version>"
 ```
 
 In Docker, the owner is the PUID/PGID set in the compose file, usually `1000:1000`. `docker exec <container> id` shows root on images that switch users at startup, so it does not tell you the right user.
 
-Media Bar+ needs the File Transformation plugin installed and working. Its folder has the same ownership requirement.
+Media Bar Plus needs the File Transformation plugin installed and working. Its folder has the same ownership requirement.
 
 On Jellyfin 12.x the JavaScript and CSS are embedded in the plugin DLL and served by the plugin. The `Version` field in the settings is ignored in 12.x; the CDN copy is not used.
 
@@ -92,7 +92,7 @@ This is common, particularly on a fresh install. The first thing you should try 
 ![image](https://github.com/user-attachments/assets/6f8c3fc7-89a3-4475-b8a6-cd4a58d51b84)
 
 ## Credits
-Credits for Media Bar+ go to @MakD for the original Media Bar, to @IAmParadox27 for the Jellyfin plugin it is based on, and to @BobHasNoSoul and @SethBacon for their influence on MakD. For full credits see the original README content below.
+Credits for Media Bar Plus go to @MakD for the original Media Bar, to @IAmParadox27 for the Jellyfin plugin it is based on, and to @BobHasNoSoul and @SethBacon for their influence on MakD. For full credits see the original README content below.
 
 ## Original README
 

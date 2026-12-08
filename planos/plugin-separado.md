@@ -1,23 +1,32 @@
-# Media Bar+ como plugin separado
+# Media Bar Plus como plugin separado
 
-Decisão do dono, 07/12/2026: o fork vira um plugin próprio, "Media Bar+", separado do Media Bar original.
+Decisão do dono, 07/12/2026: o fork vira um plugin próprio, "Media Bar Plus", separado do Media Bar original.
 
 ## Identidade
 
-| Item | Antes (fork do original) | Agora (Media Bar+) |
+| Item | Antes (fork do original) | Agora (Media Bar Plus) |
 | --- | --- | --- |
 | GUID | `08f615ea-2107-4f04-89cc-091035f54448` | `9d98372c-f86d-4053-b058-403201e4484b` |
-| Nome | Media Bar | Media Bar+ |
+| Nome | Media Bar | Media Bar Plus |
 | Assembly/DLL | `Jellyfin.Plugin.MediaBar.dll` | `Jellyfin.Plugin.MediaBarPlus.dll` |
 | Namespace | `Jellyfin.Plugin.MediaBar` | `Jellyfin.Plugin.MediaBarPlus` |
 | Configuração | `Jellyfin.Plugin.MediaBar.xml` | `Jellyfin.Plugin.MediaBarPlus.xml` |
-| Pasta de instalação | `Media Bar_<versão>` | `Media Bar+_<versão>` |
+| Pasta de instalação | `Media Bar_<versão>` | `Media Bar Plus_<versão>` |
 | Rotas do plugin | `/MediaBar/...` | `/MediaBarPlus/...` |
 | ID da página | `mediaBarConfigurationPage` | `mediaBarPlusConfigurationPage` |
 | Cache do em alta | `<dados>/MediaBar/trending.json` | `<dados>/MediaBarPlus/trending.json` |
-| Metadados do assembly | Empresa `IAmParadox27`; produto/título `Jellyfin.Plugins.MediaBar` | Empresa `iMund`; produto/título `Media Bar+`; crédito na descrição |
+| Metadados do assembly | Empresa `IAmParadox27`; produto/título `Jellyfin.Plugins.MediaBar` | Empresa `Tavares`; produto/título `Media Bar Plus`; crédito na descrição |
 
 O GUID antigo continua no código só para detectar o original instalado. O namespace e o assembly mudaram porque os dois plugins ficam no mesmo processo: tipos com o mesmo nome completo fazem o `XmlSerializer` falhar com `InvalidCastException` e derrubam a configuração. Quem já usava o fork perde a configuração na troca; não há migração, por decisão do dono. A chave do Seerr e as opções precisam ser anotadas antes.
+
+## Renomeação para Media Bar Plus (3.1.1.0)
+
+Decisão do dono, 07/12/2026: o nome exibido passa de "Media Bar+" para "Media Bar Plus". O logo não muda.
+
+- Mudam apenas textos: nome do plugin, título e textos da página de configuração, mensagens de log, nome das tarefas agendadas, `meta.json`, README e notas da release.
+- Não mudam: GUID, DLL, namespace, rotas, id da página, pasta de dados, arquivo de configuração e cache do em alta. A atualização de quem já instalou continua funcionando.
+- A pasta de instalação é derivada do nome, então passa a ser `Media Bar Plus_<versão>`; conferir se a pasta antiga `Media Bar+_<versão>` foi removida na atualização.
+- O `owner` do `meta.json` passa a `Tavares (based on the work of MakD and IAmParadox27)`. O `manifest.json` fica com o dono; os endereços do GitHub continuam `iMund`.
 
 ## Rotas e página próprias
 
@@ -42,7 +51,7 @@ A página de configuração também ganhou um id próprio (`mediaBarPlusConfigur
 - `src/logo.png`: logo aprovado (`planos/logo-media-bar-plus-aprovado.png`, 1838x1034).
 - `manifest.json`: atualizado à parte pelo dono; não mexer.
 
-A página de configuração usa `PluginPageInfo.Name`; o cliente web do Jellyfin 12.4 monta `configurationpage?name=` com `encodeURIComponent` e a API com `ApiClient.getUrl("web/ConfigurationPage", { name })`, então o `+` vira `%2B` e o servidor compara com "Media Bar+". Verificado no bundle instalado em produção.
+A página de configuração usa `PluginPageInfo.Name`; o cliente web do Jellyfin 12.4 monta `configurationpage?name=` com `encodeURIComponent` e a API com `ApiClient.getUrl("web/ConfigurationPage", { name })`, então "Media Bar Plus" vira `Media%20Bar%20Plus` e o servidor compara com esse texto. Verificado no bundle instalado em produção.
 
 No Jellyfin 10.11, o modo que busca o script do CDN do projeto original continua existindo no código, mas esse script chama `/MediaBar/...` e não conversa com as rotas novas. O pacote publicado é `targetAbi 12.0.0.0`, então esse modo não é usado na versão entregue.
 
@@ -59,7 +68,7 @@ No Jellyfin 10.11, o modo que busca o script do CDN do projeto original continua
 
 ## Testes
 
-- GUID e nome do plugin (novo GUID, nome "Media Bar+", GUID antigo preservado para detecção).
+- GUID e nome do plugin (novo GUID, nome "Media Bar Plus", GUID antigo preservado para detecção).
 - `GetPages` com o nome novo e o mesmo recurso embutido.
 - Detecção com e sem o original (dublê de `IPluginManager`).
 - Flag recalculada ao iniciar, ao consultar e depois de salvar; fora do XML.
@@ -91,6 +100,14 @@ Todas as fases passaram. A fase B usou um build 12.4.0 do fork antigo (GUID e DL
 - MD5 `8a748829cf0da8b397010f13fc96540c`; SHA256 `941820b45c7824d34a9426a50bf9f2c3e3e5e182d32fcbf1259ff1f0165837bb`.
 - O `manifest.json` foi atualizado à parte pelo dono, com o GUID novo, a tag `v3.1.0.0-plus`, o nome `MediaBarPlus-12.0.0.zip` e o checksum `8a748829cf0da8b397010f13fc96540c`. Não foi alterado por mim.
 
+## Publicação
+
+- Commit `cb02926` em `main`, com 36 arquivos: código, testes, README, manifest e planos.
+- Tag anotada `v3.1.0.0-plus` no mesmo commit.
+- Release `v3.1.0.0-plus` publicada (`https://github.com/iMund/jellyfin-plugin-media-bar/releases/tag/v3.1.0.0-plus`) com o asset `MediaBarPlus-12.0.0.zip`, 104041 bytes, SHA256 `941820b45c7824d34a9426a50bf9f2c3e3e5e182d32fcbf1259ff1f0165837bb`.
+- Conferência pelo `sourceUrl` do manifest publicado: MD5 baixado `8a748829cf0da8b397010f13fc96540c`, igual ao checksum do catálogo.
+- Os dois mockups (`planos/mockup-painel-moonbase.html` e `planos/mockup-trending.html`) ficaram fora do commit.
+
 ## Notas da versão 3.1.0.0 (Media Bar+)
 
 - Primeira versão do Media Bar+ como plugin separado, com GUID próprio e rotas próprias.
@@ -102,4 +119,12 @@ Todas as fases passaram. A fase B usou um build 12.4.0 do fork antigo (GUID e DL
 ## Fora do escopo
 
 - `manifest.json` foi atualizado à parte pelo dono; não mexer.
-- Commit, push, release e produção só com o ok do dono; a release nova usa a tag `v3.1.0.0-plus`, e a `v3.1.0.0` fica com o zip antigo.
+- Instalar no servidor de produção e conferir a barra com o File Transformation ficam com o dono.
+
+## Estado da 3.1.1.0 (07/12/2026)
+
+- Correção do em alta, renomeação e correção da atualização implementadas; ver `planos/correcao-trending-ids.md` e `planos/correcao-atualizacao.md`.
+- A 3.1.1.0 remove no startup a 3.1.0.0 do mesmo Id, preserva a configuração no mesmo XML (com `.bak` da última configuração boa) e pede restart no log.
+- 214 verificações C#, 58 testes JS, 18 do pacote, 91/91 mutações; build sem avisos e sem erros.
+- Zip `dist/MediaBarPlus-12.0.0.zip`, 106.416 bytes: MD5 `6b1afbc83c8e2d00cc7c4a92e30d7242`, SHA256 `b58cee79290befe76afdde2500a4d1fe75f796c47a49aac538786fa255d1413f`, versão 3.1.1.0.
+- O dono repete o teste de atualização com esse zip antes de publicar. Commit, push e release aguardam o dono. O `manifest.json` será atualizado pelo dono com o MD5 novo.

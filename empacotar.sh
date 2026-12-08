@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gera e confere o pacote do Media Bar+ para Jellyfin 12.4.
+# Gera e confere o pacote do Media Bar Plus para Jellyfin 12.4.
 # Uso:
 #   ./empacotar.sh                 gera dist/MediaBarPlus-12.0.0.zip
 #   ./empacotar.sh --check <zip>   confere um zip já gerado
@@ -16,10 +16,10 @@ ZIP="$DIST/MediaBarPlus-12.0.0.zip"
 
 DLL_NAME="Jellyfin.Plugin.MediaBarPlus.dll"
 JELLYFIN_VERSION="12.0.0"
-PLUGIN_VERSION="3.1.0.0"
+PLUGIN_VERSION="3.1.1.0"
 TARGET_ABI="12.0.0.0"
 PLUGIN_GUID="9d98372c-f86d-4053-b058-403201e4484b"
-PLUGIN_NAME="Media Bar+"
+PLUGIN_NAME="Media Bar Plus"
 
 die() {
     echo "erro: $*" >&2
@@ -66,9 +66,9 @@ import sys
 meta = {
     "guid": "$PLUGIN_GUID",
     "name": "$PLUGIN_NAME",
-    "description": "Slideshow of movies and TV shows on the Jellyfin home page. Based on the original Media Bar by MakD and IAmParadox27. Uninstall the original Media Bar before installing Media Bar+.",
-    "overview": "Shows a rotating bar with backdrops, logos and details of movies and TV shows at the top of the Jellyfin home page. Based on the original Media Bar by MakD and IAmParadox27. Uninstall the original Media Bar before installing Media Bar+.",
-    "owner": "iMund (based on the work of MakD and IAmParadox27)",
+    "description": "Slideshow of movies and TV shows on the Jellyfin home page. Based on the original Media Bar by MakD and IAmParadox27. Uninstall the original Media Bar before installing Media Bar Plus.",
+    "overview": "Shows a rotating bar with backdrops, logos and details of movies and TV shows at the top of the Jellyfin home page. Based on the original Media Bar by MakD and IAmParadox27. Uninstall the original Media Bar before installing Media Bar Plus.",
+    "owner": "Tavares (based on the work of MakD and IAmParadox27)",
     "category": "General",
     "version": "$PLUGIN_VERSION",
     "targetAbi": "$TARGET_ABI",
@@ -153,7 +153,7 @@ need("Based on the original Media Bar by MakD and IAmParadox27." in (meta.get("d
 need("Based on the original Media Bar by MakD and IAmParadox27." in (meta.get("overview") or ""), "overview sem o credito")
 need("Uninstall the original Media Bar" in (meta.get("description") or ""), "description sem o aviso do original")
 need(isinstance(meta.get("owner"), str) and meta["owner"].strip(), "owner vazio")
-need(meta.get("owner") == "iMund (based on the work of MakD and IAmParadox27)", "owner nao confere")
+need(meta.get("owner") == "Tavares (based on the work of MakD and IAmParadox27)", "owner nao confere")
 need(isinstance(meta.get("category"), str) and meta["category"].strip(), "category vazia")
 need(meta.get("version") == version, "version deve ser " + version)
 need(meta.get("targetAbi") == target_abi, "targetAbi deve ser " + target_abi)

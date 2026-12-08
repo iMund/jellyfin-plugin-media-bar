@@ -29,7 +29,8 @@ namespace Jellyfin.Plugin.MediaBarPlus.Helpers
         
         private static string? AvatarsList(PatchRequestPayload payload, IPlaylistManager playlistManager, IUserManager userManager)
         {
-            if (MediaBarPlugin.Instance.Configuration.UseAvatarsFile)
+            PluginConfiguration config = MediaBarPlugin.GetConfiguration();
+            if (config.UseAvatarsFile)
             {
                 return payload.Contents;
             }
@@ -42,7 +43,7 @@ namespace Jellyfin.Plugin.MediaBarPlus.Helpers
             foreach (Guid userId in allUserIds)
             {
                 playlist = playlistManager.GetPlaylists(userId)
-                    .FirstOrDefault(x => x.Name == MediaBarPlugin.Instance.Configuration.AvatarsPlaylist);
+                    .FirstOrDefault(x => x.Name == config.AvatarsPlaylist);
 
                 if (playlist != null)
                 {
@@ -61,7 +62,7 @@ namespace Jellyfin.Plugin.MediaBarPlus.Helpers
 
             StringWriter stringWriter = new StringWriter();
 
-            stringWriter.WriteLine(MediaBarPlugin.Instance.Configuration.AvatarsPlaylist);
+            stringWriter.WriteLine(config.AvatarsPlaylist);
                 
             List<Guid> idsWritten = new List<Guid>();
                 
@@ -92,7 +93,7 @@ namespace Jellyfin.Plugin.MediaBarPlus.Helpers
         
         public static string IndexHtml(PatchRequestPayload payload)
         {
-            PluginConfiguration config = MediaBarPlugin.Instance.Configuration;
+            PluginConfiguration config = MediaBarPlugin.GetConfiguration();
             
             Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream($"{typeof(MediaBarPlugin).Namespace}.Inject.index.html")!;
             using TextReader reader = new StreamReader(stream);

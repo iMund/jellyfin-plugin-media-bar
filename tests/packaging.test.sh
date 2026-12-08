@@ -92,10 +92,10 @@ PY
 [ "$(meta_field guid)" = "9d98372c-f86d-4053-b058-403201e4484b" ] \
     && ok "GUID do pacote confere" \
     || bad "GUID do pacote nao confere"
-[ "$(meta_field name)" = "Media Bar+" ] \
+[ "$(meta_field name)" = "Media Bar Plus" ] \
     && ok "nome do pacote confere" \
     || bad "nome do pacote nao confere"
-[ "$(meta_field owner)" = "iMund (based on the work of MakD and IAmParadox27)" ] \
+[ "$(meta_field owner)" = "Tavares (based on the work of MakD and IAmParadox27)" ] \
     && ok "owner do pacote confere" \
     || bad "owner do pacote nao confere"
 

@@ -12,10 +12,14 @@ const CHROME = process.env.CHROME || "google-chrome";
 
 const IDS = Array.from({ length: 6 }, (_, i) => {
   const n = String(i + 1).padStart(12, "0");
-  return `00000000-0000-0000-0000-${n}`;
+  return `aaaaaaaa-bbbb-cccc-dddd-${n}`;
 });
 
 const [ID1, ID2, ID3, ID4, ID5, ID6] = IDS;
+
+const toN = (id) => id.replace(/-/g, "");
+const toUpperD = (id) => id.toUpperCase();
+const toUpperN = (id) => toN(id).toUpperCase();
 
 const ITEMS = IDS.map((id, i) => ({
   Id: id,
@@ -57,6 +61,30 @@ const SCENARIOS = {
     assert.deepEqual(S.STATE.slideshow.itemIds, [ID3, ID1, ID2]);
     assert.equal(S.STATE.slideshow.resumeIndex, 0, "indice de retomada");
     assert.equal(S.STATE.slideshow.currentSlideIndex, 0, "slide inicial");
+    const slide = document.querySelector(".slide.active");
+    assert.equal(slide?.dataset.itemId, ID3, "primeiro slide");
+    write(true, { order: S.STATE.slideshow.itemIds });
+  },
+
+  "em alta entende ids com e sem hifen": async () => {
+    const S = await ready();
+    const withoutHyphen = (id) => id.replace(/-/g, "");
+    assert.equal(S.STATE.slideshow.trendingActive, true, "modo em alta");
+    assert.equal(S.STATE.slideshow.totalItems, 3, "itens do em alta");
+    assert.deepEqual(
+      S.STATE.slideshow.itemIds,
+      [ID3, ID1, ID2].map(withoutHyphen),
+    );
+    const slide = document.querySelector(".slide.active");
+    assert.equal(slide?.dataset.itemId, withoutHyphen(ID3), "primeiro slide");
+    write(true, { order: S.STATE.slideshow.itemIds });
+  },
+
+  "em alta entende ids sem hifen no trending": async () => {
+    const S = await ready();
+    assert.equal(S.STATE.slideshow.trendingActive, true, "modo em alta");
+    assert.equal(S.STATE.slideshow.totalItems, 3, "itens do em alta");
+    assert.deepEqual(S.STATE.slideshow.itemIds, [ID3, ID1, ID2]);
     const slide = document.querySelector(".slide.active");
     assert.equal(slide?.dataset.itemId, ID3, "primeiro slide");
     write(true, { order: S.STATE.slideshow.itemIds });
@@ -244,6 +272,20 @@ const SCENARIO_CONFIG = {
   "em alta mantem a ordem do seerr": {
     __trending: { enabled: true, items: [ID3, ID1, ID2] },
   },
+  "em alta entende ids com e sem hifen": {
+    __trending: {
+      enabled: true,
+      items: [ID3, ID1, ID2].map(toUpperD),
+    },
+    __itemsIdFormat: "N",
+  },
+  "em alta entende ids sem hifen no trending": {
+    __trending: {
+      enabled: true,
+      items: [ID3, ID1, ID2].map(toUpperN),
+    },
+    __itemsIdFormat: "D",
+  },
   "em alta vazio usa a biblioteca": {
     __trending: { enabled: true, items: [] },
   },
@@ -279,6 +321,11 @@ const html = (name) => {
   const noLogoIds = scenario.__noLogoIds || [];
   const missingIds = scenario.__missingIds || [];
   const trendingMode = scenario.__trendingMode || "ok";
+  const itemsIdFormat = scenario.__itemsIdFormat || "D";
+  const items = ITEMS.map((item) => ({
+    ...item,
+    Id: itemsIdFormat === "N" ? toN(item.Id) : item.Id,
+  }));
   const sessionOrder = scenario.__sessionOrder
     ? `sessionStorage.setItem("slideshowpure_order", ${JSON.stringify(
         JSON.stringify(scenario.__sessionOrder),
@@ -296,12 +343,13 @@ const html = (name) => {
 <script>
 ${sessionOrder}
 window.MediaBarConfig = ${JSON.stringify(configFor(name))};
-const allItems = ${JSON.stringify(ITEMS)};
-const noLogo = new Set(${JSON.stringify(noLogoIds)});
-const missing = new Set(${JSON.stringify(missingIds)});
+const allItems = ${JSON.stringify(items)};
+const normalizeId = (id) => String(id).replace(/-/g, "").toLowerCase();
+const noLogo = new Set(${JSON.stringify(noLogoIds)}.map(normalizeId));
+const missing = new Set(${JSON.stringify(missingIds)}.map(normalizeId));
 const withLogos = (items) => items
-  .filter((item) => !missing.has(item.Id))
-  .map((item) => noLogo.has(item.Id)
+  .filter((item) => !missing.has(normalizeId(item.Id)))
+  .map((item) => noLogo.has(normalizeId(item.Id))
     ? { ...item, ImageTags: { ...item.ImageTags, Logo: undefined } }
     : item);
 const json = (obj) => new Response(JSON.stringify(obj), {
@@ -346,9 +394,11 @@ window.fetch = async (input) => {
     const parsed = new URL(url, location.origin);
     const ids = parsed.searchParams.get("Ids");
     if (ids) {
-      const wanted = new Set(ids.split(","));
+      const wanted = new Set(ids.split(",").map(normalizeId));
       return json({
-        Items: withLogos(allItems.filter((item) => wanted.has(item.Id))),
+        Items: withLogos(
+          allItems.filter((item) => wanted.has(normalizeId(item.Id))),
+        ),
       });
     }
     return json({ Items: withLogos(allItems) });

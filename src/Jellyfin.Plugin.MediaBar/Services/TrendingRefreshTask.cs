@@ -13,11 +13,11 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
             _trendingService = trendingService;
         }
 
-        public string Name => "MediaBar+ Trending";
+        public string Name => "Media Bar Plus Trending";
 
         public string Key => "Jellyfin.Plugin.MediaBarPlus.Trending";
 
-        public string Description => "Refreshes the Media Bar+ trending list from Seerr.";
+        public string Description => "Refreshes the Media Bar Plus trending list from Seerr.";
 
         public string Category => "Startup Services";
 

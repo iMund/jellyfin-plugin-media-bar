@@ -304,7 +304,7 @@ Guid originalMediaBarId = Guid.Parse("08f615ea-2107-4f04-89cc-091035f54448");
         services.BuildServiceProvider());
 
     Check("plugin tem o guid novo", plugin.Id == mediaBarPlusId, plugin.Id.ToString("D"));
-    Check("plugin se chama media bar plus", plugin.Name == "Media Bar+", plugin.Name);
+    Check("plugin se chama media bar plus", plugin.Name == "Media Bar Plus", plugin.Name);
     Check("guid antigo fica para deteccao",
         MediaBarPlugin.OriginalMediaBarPluginId == originalMediaBarId,
         MediaBarPlugin.OriginalMediaBarPluginId.ToString("D"));
@@ -314,16 +314,16 @@ Guid originalMediaBarId = Guid.Parse("08f615ea-2107-4f04-89cc-091035f54448");
         pluginAssembly.GetName().Name == "Jellyfin.Plugin.MediaBarPlus",
         pluginAssembly.GetName().Name);
     Check("assembly do plugin tem a versao",
-        pluginAssembly.GetName().Version?.ToString() == "3.1.0.0",
+        pluginAssembly.GetName().Version?.ToString() == "3.1.1.0",
         pluginAssembly.GetName().Version?.ToString());
     Check("assembly do plugin tem o titulo novo",
-        pluginAssembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title == "Media Bar+",
+        pluginAssembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title == "Media Bar Plus",
         pluginAssembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title);
     Check("assembly do plugin tem o produto novo",
-        pluginAssembly.GetCustomAttribute<AssemblyProductAttribute>()?.Product == "Media Bar+",
+        pluginAssembly.GetCustomAttribute<AssemblyProductAttribute>()?.Product == "Media Bar Plus",
         pluginAssembly.GetCustomAttribute<AssemblyProductAttribute>()?.Product);
     Check("assembly do plugin credita o dono",
-        pluginAssembly.GetCustomAttribute<AssemblyCompanyAttribute>()?.Company == "iMund",
+        pluginAssembly.GetCustomAttribute<AssemblyCompanyAttribute>()?.Company == "Tavares",
         pluginAssembly.GetCustomAttribute<AssemblyCompanyAttribute>()?.Company);
     Check("assembly do plugin credita os autores originais",
         pluginAssembly.GetCustomAttribute<AssemblyDescriptionAttribute>()?.Description?.Contains(
@@ -332,7 +332,7 @@ Guid originalMediaBarId = Guid.Parse("08f615ea-2107-4f04-89cc-091035f54448");
 
     PluginPageInfo page = plugin.GetPages().Single();
     Check("pagina de configuracao usa o nome novo",
-        page.Name == "Media Bar+",
+        page.Name == "Media Bar Plus",
         page.Name);
     Check("pagina de configuracao mantem o recurso",
         page.EmbeddedResourcePath == "Jellyfin.Plugin.MediaBarPlus.Configuration.config.html",
@@ -838,7 +838,7 @@ string homeWithTrending = TransformationPatches.BuildIndexHtml(
     Template,
     homeConfig,
     "../MediaBarPlus",
-    "3.1.0.0");
+    "3.1.1.0");
 Check("chave do seerr nao vai para a home",
     !homeWithTrending.Contains("chave-de-teste", StringComparison.Ordinal) &&
     !homeWithTrending.Contains("TrendingApiKey", StringComparison.Ordinal));
@@ -1290,6 +1290,359 @@ Check("falha do seerr nao derruba o cache",
         emptyState.Calls.ToString());
 }
 
+{
+    var movie = new Movie { Id = Guid.NewGuid() };
+    movie.ProviderIds["Tmdb"] = "321";
+    ILibraryManager library = DispatchProxy.Create<ILibraryManager, FakeLibraryManager>();
+    var libraryState = (FakeLibraryManager)(object)library;
+    libraryState.Items.Add(movie);
+    IUserManager users = DispatchProxy.Create<IUserManager, FakeUserManager>();
+    var lookup = new JellyfinTrendingLibraryLookup(library, users);
+    string? foundId = lookup.FindItemId(new TrendingCandidate
+    {
+        MediaType = "movie",
+        TmdbId = 321,
+    });
+    Check("item encontrado sai sem hifen",
+        foundId == movie.Id.ToString("N"),
+        foundId ?? "null");
+    Check("item encontrado usa o formato do jellyfin",
+        foundId?.Contains('-') == false,
+        foundId ?? "null");
+}
+
+{
+    var movie = new Movie { Id = Guid.NewGuid() };
+    movie.ProviderIds["Tmdb"] = "654";
+    ILibraryManager library = DispatchProxy.Create<ILibraryManager, FakeLibraryManager>();
+    var libraryState = (FakeLibraryManager)(object)library;
+    libraryState.Items.Add(movie);
+    libraryState.ExistingItem = movie;
+    libraryState.VisibleItem = movie;
+    IUserManager users = DispatchProxy.Create<IUserManager, FakeUserManager>();
+    var usersState = (FakeUserManager)(object)users;
+    usersState.User = new User("test", "Default", "Default");
+    var lookup = new JellyfinTrendingLibraryLookup(library, users);
+    TrendingResolution resolution = lookup.Resolve(
+        new TrendingItem
+        {
+            MediaType = "movie",
+            TmdbId = 654,
+            ItemId = movie.Id.ToString("D"),
+        },
+        Guid.NewGuid());
+    Check("cache antigo com hifen resolve",
+        resolution.Visibility == TrendingVisibility.Visible &&
+        resolution.Item?.ItemId == movie.Id.ToString("N"),
+        resolution.Item?.ItemId ?? "sem item");
+    Check("cache antigo com hifen e migrado",
+        resolution.ItemIdChanged,
+        resolution.ItemIdChanged.ToString());
+}
+
+{
+    var movie = new Movie { Id = Guid.NewGuid() };
+    movie.ProviderIds["Tmdb"] = "987";
+    ILibraryManager library = DispatchProxy.Create<ILibraryManager, FakeLibraryManager>();
+    var libraryState = (FakeLibraryManager)(object)library;
+    libraryState.Items.Add(movie);
+    libraryState.VisibleItem = movie;
+    IUserManager users = DispatchProxy.Create<IUserManager, FakeUserManager>();
+    var usersState = (FakeUserManager)(object)users;
+    usersState.User = new User("test", "Default", "Default");
+    var lookup = new JellyfinTrendingLibraryLookup(library, users);
+    TrendingResolution resolution = lookup.Resolve(
+        new TrendingItem
+        {
+            MediaType = "movie",
+            TmdbId = 987,
+            ItemId = "sem-guid",
+        },
+        Guid.NewGuid());
+    Check("busca por tmdb devolve sem hifen",
+        resolution.Visibility == TrendingVisibility.Visible &&
+        resolution.Item?.ItemId == movie.Id.ToString("N"),
+        resolution.Item?.ItemId ?? "sem item");
+}
+
+{
+    string pasta = CriarPastaDeTeste("mediabar-config");
+    try
+    {
+        (IApplicationPaths paths, FakeApplicationPaths pathsState) = CriarPaths(pasta);
+        string xml = Path.Combine(
+            pathsState.PluginConfigurationsPath!,
+            "Jellyfin.Plugin.MediaBarPlus.xml");
+        File.WriteAllText(xml, XmlDeConfiguracao("http://seerr:5055", MediaBarState.Disabled));
+
+        (IXmlSerializer serializer, FakeXmlSerializer xmlState) =
+            CriarXmlSerializer(new ForeignConfiguration());
+        IPluginManager manager = DispatchProxy.Create<IPluginManager, FakePluginManager>();
+        MediaBarPlugin plugin = CriarPlugin(paths, serializer, manager);
+
+        Check("configuracao lida do xml sem o serializador do jellyfin",
+            MediaBarPlugin.GetConfiguration().TrendingUrl == "http://seerr:5055" &&
+            MediaBarPlugin.GetConfiguration().Enabled == MediaBarState.Disabled &&
+            xmlState.DeserializeCalls == 0,
+            $"{MediaBarPlugin.GetConfiguration().TrendingUrl} / {xmlState.DeserializeCalls}");
+
+        bool estrangeiraLancou = false;
+        try
+        {
+            plugin.UpdateConfiguration(new ForeignConfiguration());
+        }
+        catch (InvalidCastException)
+        {
+            estrangeiraLancou = true;
+        }
+
+        Check("configuracao estrangeira e ignorada",
+            !estrangeiraLancou &&
+            MediaBarPlugin.GetConfiguration().TrendingUrl == "http://seerr:5055" &&
+            xmlState.SerializeCalls == 0,
+            $"lancou={estrangeiraLancou} url={MediaBarPlugin.GetConfiguration().TrendingUrl}");
+
+        Check("provider usa a configuracao do xml",
+            new PluginTrendingConfigurationProvider().Current.TrendingUrl == "http://seerr:5055",
+            new PluginTrendingConfigurationProvider().Current.TrendingUrl);
+
+        var controller = new MediaBarController(null, manager, NullLogger<MediaBarPlugin>.Instance);
+        ActionResult<WebConfig> webConfig = controller.GetWebConfig();
+        Check("GetWebConfig devolve a configuracao",
+            webConfig.Result is OkObjectResult ok && ok.Value is WebConfig,
+            webConfig.Result?.GetType().Name ?? "null");
+
+        string paginaHtml = TransformationPatches.IndexHtml(new PatchRequestPayload
+        {
+            Contents = "<html><head></head><body></body></html>",
+        });
+        Check("IndexHtml usa a configuracao do xml",
+            paginaHtml.Contains("slideshowpure.js", StringComparison.Ordinal) &&
+            paginaHtml.Contains("\"Enabled\":\"Disabled\"", StringComparison.Ordinal),
+            paginaHtml.Length > 200 ? "ok" : paginaHtml);
+
+        plugin.UpdateConfiguration(new PluginConfiguration { TrendingUrl = "http://novo:5055" });
+        Check("configuracao desta versao e salva",
+            MediaBarPlugin.GetConfiguration().TrendingUrl == "http://novo:5055" &&
+            File.ReadAllText(xml).Contains("http://novo:5055", StringComparison.Ordinal) &&
+            File.Exists(xml + ".bak") &&
+            File.ReadAllText(xml + ".bak").Contains("http://seerr:5055", StringComparison.Ordinal) &&
+            xmlState.SerializeCalls == 0,
+            $"url={MediaBarPlugin.GetConfiguration().TrendingUrl} serialize={xmlState.SerializeCalls}");
+    }
+    finally
+    {
+        Directory.Delete(pasta, true);
+    }
+}
+
+{
+    string pasta = CriarPastaDeTeste("mediabar-backup");
+    try
+    {
+        (IApplicationPaths paths, FakeApplicationPaths pathsState) = CriarPaths(pasta);
+        string xml = Path.Combine(
+            pathsState.PluginConfigurationsPath!,
+            "Jellyfin.Plugin.MediaBarPlus.xml");
+        File.WriteAllText(xml, "<?xml version=\"1.0\"?>");
+        File.WriteAllText(xml + ".bak", XmlDeConfiguracao("http://backup:5055"));
+
+        (IXmlSerializer serializer, FakeXmlSerializer xmlState) =
+            CriarXmlSerializer(new ForeignConfiguration());
+        IPluginManager manager = DispatchProxy.Create<IPluginManager, FakePluginManager>();
+        _ = CriarPlugin(paths, serializer, manager);
+
+        Check("xml truncado usa o backup",
+            MediaBarPlugin.GetConfiguration().TrendingUrl == "http://backup:5055" &&
+            xmlState.DeserializeCalls == 0,
+            MediaBarPlugin.GetConfiguration().TrendingUrl);
+    }
+    finally
+    {
+        Directory.Delete(pasta, true);
+    }
+}
+
+{
+    string pasta = CriarPastaDeTeste("mediabar-remocao");
+    try
+    {
+        (IApplicationPaths paths, FakeApplicationPaths pathsState) = CriarPaths(pasta);
+        (IXmlSerializer serializer, _) = CriarXmlSerializer(null);
+        IPluginManager manager = DispatchProxy.Create<IPluginManager, FakePluginManager>();
+        var managerState = (FakePluginManager)(object)manager;
+        MediaBarPlugin plugin = CriarPlugin(paths, serializer, manager);
+
+        LocalPlugin atual = CriarEntrada(
+            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.1.1.0"),
+            plugin.Id,
+            "3.1.1.0",
+            "Media Bar Plus",
+            plugin);
+        LocalPlugin antiga = CriarEntrada(
+            Path.Combine(pathsState.PluginsPath!, "Media Bar+_3.1.0.0"),
+            plugin.Id,
+            "3.1.0.0",
+            "Media Bar+");
+
+        managerState.Plugins.Add(antiga);
+        managerState.Plugins.Add(atual);
+        MediaBarPlugin.RemoveOlderVersions(manager, NullLogger<MediaBarPlugin>.Instance);
+        Check("remove so a versao antiga",
+            managerState.Removed.Count == 1 &&
+            managerState.Removed[0].Version == Version.Parse("3.1.0.0") &&
+            managerState.Plugins.Contains(atual) &&
+            atual.RestartRequired &&
+            atual.Manifest.Status == PluginStatus.Active,
+            $"{managerState.Removed.Count} / {atual.RestartRequired} / {atual.Manifest.Status}");
+
+        managerState.Plugins.Clear();
+        managerState.Removed.Clear();
+        LocalPlugin outroId = CriarEntrada(
+            Path.Combine(pathsState.PluginsPath!, "Outro_3.1.0.0"),
+            Guid.NewGuid(),
+            "3.1.0.0",
+            "Outro");
+        managerState.Plugins.Add(atual);
+        managerState.Plugins.Add(outroId);
+        MediaBarPlugin.RemoveOlderVersions(manager, NullLogger<MediaBarPlugin>.Instance);
+        Check("outro id nao e removido",
+            managerState.Removed.Count == 0,
+            managerState.Removed.Count.ToString());
+
+        managerState.Plugins.Clear();
+        managerState.Removed.Clear();
+        LocalPlugin propriaTresPartes = CriarEntrada(
+            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.1.1"),
+            plugin.Id,
+            "3.1.1",
+            "Media Bar Plus");
+        managerState.Plugins.Add(atual);
+        managerState.Plugins.Add(propriaTresPartes);
+        MediaBarPlugin.RemoveOlderVersions(manager, NullLogger<MediaBarPlugin>.Instance);
+        Check("propria versao de tres partes nao e removida",
+            managerState.Removed.Count == 0,
+            managerState.Removed.Count.ToString());
+
+        managerState.Plugins.Clear();
+        managerState.Removed.Clear();
+        LocalPlugin maior = CriarEntrada(
+            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.1.2.0"),
+            plugin.Id,
+            "3.1.2.0",
+            "Media Bar Plus");
+        managerState.Plugins.Add(atual);
+        managerState.Plugins.Add(maior);
+        MediaBarPlugin.RemoveOlderVersions(manager, NullLogger<MediaBarPlugin>.Instance);
+        Check("versao maior nao e removida",
+            managerState.Removed.Count == 0,
+            managerState.Removed.Count.ToString());
+
+        managerState.Plugins.Clear();
+        managerState.Removed.Clear();
+        LocalPlugin versaoInvalida = CriarEntrada(
+            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_invalida"),
+            plugin.Id,
+            "abc",
+            "Media Bar Plus");
+        managerState.Plugins.Add(atual);
+        managerState.Plugins.Add(versaoInvalida);
+        bool invalidaLancou = false;
+        try
+        {
+            MediaBarPlugin.RemoveOlderVersions(manager, NullLogger<MediaBarPlugin>.Instance);
+        }
+        catch (Exception)
+        {
+            invalidaLancou = true;
+        }
+
+        Check("versao invalida nao e removida",
+            !invalidaLancou && managerState.Removed.Count == 0,
+            $"lancou={invalidaLancou} removidas={managerState.Removed.Count}");
+
+        managerState.Plugins.Clear();
+        managerState.Removed.Clear();
+        managerState.RemoveResult = false;
+        atual.RestartRequired = false;
+        LocalPlugin antigaComFalha = CriarEntrada(
+            Path.Combine(pathsState.PluginsPath!, "Media Bar+_3.1.0.0"),
+            plugin.Id,
+            "3.1.0.0",
+            "Media Bar+");
+        managerState.Plugins.Add(antigaComFalha);
+        managerState.Plugins.Add(atual);
+        MediaBarPlugin.RemoveOlderVersions(manager, NullLogger<MediaBarPlugin>.Instance);
+        Check("falha ao remover restaura o status",
+            managerState.Removed.Count == 0 &&
+            antigaComFalha.Manifest.Status == PluginStatus.Active &&
+            atual.Manifest.Status == PluginStatus.Active &&
+            !atual.RestartRequired,
+            $"removidas={managerState.Removed.Count} status={antigaComFalha.Manifest.Status} restart={atual.RestartRequired}");
+        managerState.RemoveResult = true;
+    }
+    finally
+    {
+        Directory.Delete(pasta, true);
+    }
+}
+
+{
+    string pasta = CriarPastaDeTeste("mediabar-startup");
+    try
+    {
+        (IApplicationPaths paths, FakeApplicationPaths pathsState) = CriarPaths(pasta);
+        string xml = Path.Combine(
+            pathsState.PluginConfigurationsPath!,
+            "Jellyfin.Plugin.MediaBarPlus.xml");
+        File.WriteAllText(xml, XmlDeConfiguracao("http://seerr:5055"));
+
+        (IXmlSerializer serializer, _) = CriarXmlSerializer(null);
+        IPluginManager manager = DispatchProxy.Create<IPluginManager, FakePluginManager>();
+        var managerState = (FakePluginManager)(object)manager;
+        managerState.InstalledId = originalMediaBarId;
+        MediaBarPlugin plugin = CriarPlugin(paths, serializer, manager);
+
+        LocalPlugin atual = CriarEntrada(
+            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.1.1.0"),
+            plugin.Id,
+            "3.1.1.0",
+            "Media Bar Plus",
+            plugin);
+        LocalPlugin antiga = CriarEntrada(
+            Path.Combine(pathsState.PluginsPath!, "Media Bar+_3.1.0.0"),
+            plugin.Id,
+            "3.1.0.0",
+            "Media Bar+");
+        managerState.Plugins.Add(antiga);
+        managerState.Plugins.Add(atual);
+
+        var startup = new StartupService(
+            null!,
+            NullLogger<MediaBarPlugin>.Instance,
+            null!,
+            null!,
+            manager);
+        startup.ExecuteAsync(new Progress<double>(), CancellationToken.None)
+            .GetAwaiter()
+            .GetResult();
+
+        Check("startup remove antes de avisar",
+            managerState.Removed.Count == 1 &&
+            managerState.Calls.Count >= 2 &&
+            managerState.Calls[0].StartsWith("RemovePlugin", StringComparison.Ordinal) &&
+            managerState.Calls[1].StartsWith("GetPlugin", StringComparison.Ordinal),
+            string.Join(" | ", managerState.Calls));
+
+        Check("startup mantem a configuracao do xml",
+            MediaBarPlugin.GetConfiguration().TrendingUrl == "http://seerr:5055",
+            MediaBarPlugin.GetConfiguration().TrendingUrl);
+    }
+    finally
+    {
+        Directory.Delete(pasta, true);
+    }
+}
 Console.WriteLine(failures == 0 ? "TODOS OS TESTES PASSARAM" : $"{failures} FALHARAM");
 return failures == 0 ? 0 : 1;
 
@@ -1333,6 +1686,76 @@ static int Count(string text, string needle)
     }
 
     return count;
+}
+
+// --- Atualizacao 3.1.0.0 -> 3.1.1.0 ---
+
+static string CriarPastaDeTeste(string nome)
+{
+    string pasta = Path.Combine(Path.GetTempPath(), $"{nome}-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(pasta);
+    return pasta;
+}
+
+static (IApplicationPaths Paths, FakeApplicationPaths State) CriarPaths(string pasta)
+{
+    IApplicationPaths paths = DispatchProxy.Create<IApplicationPaths, FakeApplicationPaths>();
+    var state = (FakeApplicationPaths)(object)paths;
+    string plugins = Path.Combine(pasta, "plugins");
+    string config = Path.Combine(pasta, "config");
+    state.PluginsPath = plugins;
+    state.PluginConfigurationsPath = config;
+    Directory.CreateDirectory(plugins);
+    Directory.CreateDirectory(config);
+    return (paths, state);
+}
+
+static (IXmlSerializer Serializer, FakeXmlSerializer State) CriarXmlSerializer(object? resultado)
+{
+    IXmlSerializer serializer = DispatchProxy.Create<IXmlSerializer, FakeXmlSerializer>();
+    var state = (FakeXmlSerializer)(object)serializer;
+    state.DeserializeResult = resultado;
+    return (serializer, state);
+}
+
+static MediaBarPlugin CriarPlugin(
+    IApplicationPaths paths,
+    IXmlSerializer serializer,
+    IPluginManager manager)
+{
+    var services = new ServiceCollection();
+    services.AddSingleton(manager);
+    return new MediaBarPlugin(paths, serializer, services.BuildServiceProvider());
+}
+
+static string XmlDeConfiguracao(string trendingUrl, MediaBarState enabled = MediaBarState.Enabled)
+{
+    return $"""
+        <?xml version="1.0" encoding="utf-8"?>
+        <PluginConfiguration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+          <Enabled>{enabled}</Enabled>
+          <TrendingUrl>{trendingUrl}</TrendingUrl>
+          <TrendingEnabled>true</TrendingEnabled>
+        </PluginConfiguration>
+        """;
+}
+
+static LocalPlugin CriarEntrada(
+    string pasta,
+    Guid id,
+    string versao,
+    string nome,
+    IPlugin? instancia = null)
+{
+    var entrada = new LocalPlugin(pasta, true, new PluginManifest
+    {
+        Id = id,
+        Name = nome,
+        Version = versao,
+        Status = PluginStatus.Active,
+    });
+    entrada.Instance = instancia;
+    return entrada;
 }
 
 sealed class FakeHttpClientFactory : IHttpClientFactory
@@ -1577,51 +2000,98 @@ public class FakeApplicationPaths : DispatchProxy
 
 public class FakeXmlSerializer : DispatchProxy
 {
+    public object? DeserializeResult { get; set; }
+
+    public int DeserializeCalls { get; private set; }
+
+    public int SerializeCalls { get; private set; }
+
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {
         ArgumentNullException.ThrowIfNull(targetMethod);
-        if (targetMethod.Name == "DeserializeFromFile")
+        switch (targetMethod.Name)
         {
-            return new PluginConfiguration();
+            case "DeserializeFromFile":
+                DeserializeCalls++;
+                return DeserializeResult ?? new PluginConfiguration();
+            case "SerializeToFile":
+                SerializeCalls++;
+                return null;
+            default:
+                throw new NotImplementedException(targetMethod.Name);
         }
-
-        if (targetMethod.Name == "SerializeToFile")
-        {
-            return null;
-        }
-
-        throw new NotImplementedException(targetMethod.Name);
     }
+}
+
+public class ForeignConfiguration : BasePluginConfiguration
+{
 }
 
 public class FakePluginManager : DispatchProxy
 {
     public Guid? InstalledId { get; set; }
 
+    public List<LocalPlugin> Plugins { get; } = new List<LocalPlugin>();
+
+    public List<LocalPlugin> Removed { get; } = new List<LocalPlugin>();
+
+    public List<string> Calls { get; } = new List<string>();
+
+    public bool RemoveResult { get; set; } = true;
+
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {
         ArgumentNullException.ThrowIfNull(targetMethod);
-        if (targetMethod.Name == "GetPlugin")
+        switch (targetMethod.Name)
         {
-            Guid id = args is { Length: > 0 } && args[0] is Guid value ? value : Guid.Empty;
-            if (InstalledId == id)
-            {
-                return new LocalPlugin(
-                    "/tmp/mediabar-original",
-                    true,
-                    new PluginManifest
+            case "get_Plugins":
+                return Plugins;
+            case "RemovePlugin":
+                var plugin = (LocalPlugin)args![0]!;
+                Calls.Add("RemovePlugin:" + plugin.Version);
+                if (!RemoveResult)
+                {
+                    return false;
+                }
+
+                Removed.Add(plugin);
+                Plugins.Remove(plugin);
+                if (plugin.Manifest.Status == PluginStatus.Active)
+                {
+                    LocalPlugin? other = Plugins
+                        .Where(p => p.Id == plugin.Id &&
+                            p.Version != plugin.Version &&
+                            p.IsEnabledAndSupported)
+                        .OrderByDescending(p => p.Version)
+                        .FirstOrDefault();
+                    if (other is not null)
                     {
-                        Id = id,
-                        Name = "Media Bar",
-                        Version = "3.1.0.0",
-                        Status = PluginStatus.Active,
-                    });
-            }
+                        other.Manifest.Status = PluginStatus.Superseded;
+                    }
+                }
 
-            return null;
+                return true;
+            case "GetPlugin":
+                Guid id = args is { Length: > 0 } && args[0] is Guid value ? value : Guid.Empty;
+                Calls.Add("GetPlugin:" + id.ToString("D"));
+                if (InstalledId == id)
+                {
+                    return new LocalPlugin(
+                        "/tmp/mediabar-original",
+                        true,
+                        new PluginManifest
+                        {
+                            Id = id,
+                            Name = "Media Bar",
+                            Version = "3.1.0.0",
+                            Status = PluginStatus.Active,
+                        });
+                }
+
+                return null;
+            default:
+                throw new NotImplementedException(targetMethod.Name);
         }
-
-        throw new NotImplementedException(targetMethod.Name);
     }
 }
 

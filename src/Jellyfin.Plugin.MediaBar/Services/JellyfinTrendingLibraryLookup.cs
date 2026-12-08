@@ -31,7 +31,7 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
             }
 
             BaseItem? item = Find(candidate.MediaType, candidate.TmdbId, null);
-            return item?.Id.ToString("D");
+            return item?.Id.ToString("N");
         }
 
         public TrendingResolution Resolve(TrendingItem cached, Guid userId)
@@ -68,12 +68,18 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
                         return TrendingResolution.HiddenItem();
                     }
 
-                    return TrendingResolution.VisibleItem(new TrendingItem
-                    {
-                        MediaType = cached.MediaType,
-                        TmdbId = cached.TmdbId,
-                        ItemId = visible.Id.ToString("D"),
-                    });
+                    string resolvedId = visible.Id.ToString("N");
+                    return TrendingResolution.VisibleItem(
+                        new TrendingItem
+                        {
+                            MediaType = cached.MediaType,
+                            TmdbId = cached.TmdbId,
+                            ItemId = resolvedId,
+                        },
+                        !string.Equals(
+                            resolvedId,
+                            cached.ItemId,
+                            StringComparison.OrdinalIgnoreCase));
                 }
             }
 
@@ -93,10 +99,10 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
                     {
                         MediaType = cached.MediaType,
                         TmdbId = cached.TmdbId,
-                        ItemId = visible.Id.ToString("D"),
+                        ItemId = visible.Id.ToString("N"),
                     },
                     !string.Equals(
-                        visible.Id.ToString("D"),
+                        visible.Id.ToString("N"),
                         cached.ItemId,
                         StringComparison.OrdinalIgnoreCase));
             }

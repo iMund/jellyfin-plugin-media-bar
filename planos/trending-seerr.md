@@ -493,3 +493,15 @@ Verificação final: 53 testes JS, 173 verificações C#, 12 do pacote; 43/43 mu
 Essas correções entram na primeira versão do Media Bar+ (plugin separado, GUID novo); ver `planos/plugin-separado.md`. A versão 3.1.0.1 como fork do original foi descartada em 07/12/2026.
 
 Pendente: commit, push, release e produção com autorização do dono; teste do em alta real com a API key de 68 caracteres do Seerr.
+
+## 18. Correção 3.1.1.0 (ids do em alta e nome)
+
+Defeito em produção: com 16 ids no `/MediaBarPlus/Trending` e 3 com logo, a barra caía na lista normal. O cache gravava `ItemId` com hífens (`ToString("D")`), mas o `/Items` devolve `Item.Id` sem hífens (`ToString("N")`); a comparação texto a texto não achava nenhum item.
+
+- JS: `fetchTrendingItems` normaliza os dois lados (sem hífens, minúsculas).
+- Servidor: `FindItemId` e `Resolve` devolvem `ToString("N")`; o cache antigo com hífens é lido pelo `Guid.TryParse` e reescrito sem hífens (`ItemIdChanged`).
+- Teste de conexão: com o trending desligado, mostra "Connection OK. Trending is off.".
+- Nome exibido "Media Bar Plus" e owner `Tavares (based on the work of MakD and IAmParadox27)`; GUID, DLL, rotas, configuração e dados não mudam.
+- Versão 3.1.1.0.
+
+Resultado: 214 verificações C#, 58 testes JS, 18 do pacote, 91/91 mutações pegas; build sem avisos e sem erros. Zip `dist/MediaBarPlus-12.0.0.zip`, 106.416 bytes, MD5 `6b1afbc83c8e2d00cc7c4a92e30d7242`, SHA256 `b58cee79290befe76afdde2500a4d1fe75f796c47a49aac538786fa255d1413f`. A correção da atualização 3.1.0.0 para 3.1.1.0 está em `planos/correcao-atualizacao.md`. Commit, push e release aguardam o dono; o manifest será atualizado com esse MD5.

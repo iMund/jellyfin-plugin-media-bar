@@ -1631,6 +1631,12 @@ const ApiUtils = {
     ].join("&");
   },
 
+  normalizeItemId(id) {
+    return typeof id === "string"
+      ? id.replace(/-/g, "").toLowerCase()
+      : "";
+  },
+
   async fetchTrendingItems(guard = null) {
     try {
       const response = await fetchWithTimeout(
@@ -1661,9 +1667,13 @@ const ApiUtils = {
       const items = await this.fetchItemsByIds(ids, guard);
       if (guard && !guard()) return { active: false, items: [] };
 
-      const byId = new Map(items.map((item) => [item.Id, item]));
+      const byId = new Map();
+      for (const item of items) {
+        const key = this.normalizeItemId(item?.Id);
+        if (key) byId.set(key, item);
+      }
       let ordered = ids
-        .map((id) => byId.get(id))
+        .map((id) => byId.get(this.normalizeItemId(id)))
         .filter((item) => item && item.ImageTags?.Logo);
 
       if (Number.isFinite(CONFIG.maxItems) && CONFIG.maxItems > 0) {
@@ -5586,7 +5596,7 @@ const ConfigPage = {
         this.loaded = false;
         this.setSaveEnabled(page, false);
         this.setTestEnabled(page, false);
-        console.error("MediaBar+: failed to load configuration:", error);
+        console.error("Media Bar Plus: failed to load configuration:", error);
       }
     } finally {
       if (token === this.loadToken) {
@@ -5666,7 +5676,7 @@ const ConfigPage = {
     try {
       await this.saveConfiguration(page, { processResult: true });
     } catch (error) {
-      console.error("MediaBar+: failed to save configuration:", error);
+      console.error("Media Bar Plus: failed to save configuration:", error);
     } finally {
       this.saving = false;
       if (this.loaded) this.setSaveEnabled(page, true);
@@ -5689,7 +5699,7 @@ const ConfigPage = {
       try {
         await this.saveConfiguration(page, { processResult: false });
       } catch (error) {
-        console.error("MediaBar+: failed to save before testing:", error);
+        console.error("Media Bar Plus: failed to save before testing:", error);
         this.setTestStatus(page, "Connection failed.", "error");
         return;
       }
@@ -5703,7 +5713,7 @@ const ConfigPage = {
           dataType: "json",
         });
       } catch (error) {
-        console.error("MediaBar+: failed to test the Seerr connection:", error);
+        console.error("Media Bar Plus: failed to test the Seerr connection:", error);
         this.setTestStatus(page, "Connection failed.", "error");
         return;
       }
@@ -5734,6 +5744,13 @@ const ConfigPage = {
             : "Seerr is unreachable.",
           "error",
         );
+        return;
+      }
+
+      const trendingEnabled =
+        page.querySelector("[data-id=chkTrendingEnabled]")?.checked !== false;
+      if (!trendingEnabled) {
+        this.setTestStatus(page, "Connection OK. Trending is off.", "ok");
         return;
       }
 

@@ -21,11 +21,11 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
 {
     public class StartupService : IScheduledTask
     {
-        public string Name => "MediaBar+ Startup";
+        public string Name => "Media Bar Plus Startup";
 
         public string Key => "Jellyfin.Plugin.MediaBarPlus.Startup";
         
-        public string Description => "Startup Service for MediaBar+";
+        public string Description => "Startup Service for Media Bar Plus";
         
         public string Category => "Startup Services";
         
@@ -47,9 +47,10 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
 
         public Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
         {
+            MediaBarPlugin.RemoveOlderVersions(m_pluginManager, m_logger);
             MediaBarPlugin.WarnIfOriginalInstalled(m_pluginManager, m_logger);
 
-            m_logger.LogInformation($"MediaBar+ Startup. Registering file transformations.");
+            m_logger.LogInformation($"Media Bar Plus Startup. Registering file transformations.");
             
             List<JObject> payloads = new List<JObject>();
 
@@ -81,7 +82,7 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
             if (fileTransformationAssembly == null)
             {
                 m_logger.LogError(
-                    "Media Bar+: the File Transformation plugin is not installed. Install File Transformation 3.0.3.0 or newer for Jellyfin 12; the bar will not appear without it.");
+                    "Media Bar Plus: the File Transformation plugin is not installed. Install File Transformation 3.0.3.0 or newer for Jellyfin 12; the bar will not appear without it.");
                 return Task.CompletedTask;
             }
 
@@ -91,7 +92,7 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
             if (registerTransformation == null)
             {
                 m_logger.LogError(
-                    "Media Bar+: the File Transformation plugin was found but its RegisterTransformation method is missing. Update File Transformation to 3.0.3.0 or newer.");
+                    "Media Bar Plus: the File Transformation plugin was found but its RegisterTransformation method is missing. Update File Transformation to 3.0.3.0 or newer.");
                 return Task.CompletedTask;
             }
 
@@ -103,7 +104,7 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
                 }
                 catch (Exception ex)
                 {
-                    m_logger.LogError(ex, "Media Bar+: failed to register transformation {Id}.", payload["id"]);
+                    m_logger.LogError(ex, "Media Bar Plus: failed to register transformation {Id}.", payload["id"]);
                 }
             }
 

@@ -11,7 +11,7 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
 
     public sealed class PluginTrendingConfigurationProvider : ITrendingConfigurationProvider
     {
-        public PluginConfiguration Current => MediaBarPlugin.Instance.Configuration;
+        public PluginConfiguration Current => MediaBarPlugin.GetConfiguration();
     }
 
     public interface ITrendingService
