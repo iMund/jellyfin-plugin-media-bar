@@ -519,5 +519,7 @@ Mutações executadas: 27 no C# e 16 no JS. Todas as não equivalentes derrubara
 ### Publicação (08/12/2026)
 
 - Autorização do dono: commit, push e release da 3.2.0.0.
-- Commit único com código, testes, README, plano e `manifest.json` (entrada 3.2.0.0, checksum MD5 `70348b13118c17fdb6a1f0eb824f0c70`, sourceUrl do asset).
-- Tag `v3.2.0.0`; release com o zip `MediaBarPlus-12.0.0.zip`.
+- Commit `5c290a8` em `main`, com código, testes, README, plano e `manifest.json` (entrada 3.2.0.0, checksum MD5 `70348b13118c17fdb6a1f0eb824f0c70`).
+- Tag anotada `v3.2.0.0`; release publicada em https://github.com/iMund/jellyfin-plugin-media-bar/releases/tag/v3.2.0.0
+- Asset `MediaBarPlus-12.0.0.zip`: 111.646 bytes, SHA256 `ed89fe037a10e6dd39e86064e51c605ae81ebf6b20657a952d233de5a9f7aa07`, MD5 `70348b13118c17fdb6a1f0eb824f0c70`; o digest do GitHub confere.
+- Manifesto ao vivo em `main` com a entrada 3.2.0.0 e o mesmo checksum.
