@@ -22,6 +22,7 @@ using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Plugins;
 using MediaBrowser.Model.Providers;
@@ -413,7 +414,7 @@ try
         pluginAssembly.GetName().Name == "Jellyfin.Plugin.MediaBarPlus",
         pluginAssembly.GetName().Name ?? "");
     Check("assembly do plugin tem a versao",
-        pluginAssembly.GetName().Version?.ToString() == "3.4.0.0",
+        pluginAssembly.GetName().Version?.ToString() == "3.4.1.0",
         pluginAssembly.GetName().Version?.ToString() ?? "");
     Check("assembly do plugin tem o titulo novo",
         pluginAssembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title == "Media Bar Plus",
@@ -1611,9 +1612,9 @@ Check("falha do seerr nao derruba o cache",
         MediaBarPlugin plugin = CriarPlugin(paths, serializer, manager);
 
         LocalPlugin atual = CriarEntrada(
-            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.4.0.0"),
+            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.4.1.0"),
             plugin.Id,
-            "3.4.0.0",
+            "3.4.1.0",
             "Media Bar Plus",
             plugin);
         LocalPlugin antiga = CriarEntrada(
@@ -1650,9 +1651,9 @@ Check("falha do seerr nao derruba o cache",
         managerState.Plugins.Clear();
         managerState.Removed.Clear();
         LocalPlugin propriaTresPartes = CriarEntrada(
-            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.4.0"),
+            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.4.1"),
             plugin.Id,
-            "3.4.0",
+            "3.4.1",
             "Media Bar Plus");
         managerState.Plugins.Add(atual);
         managerState.Plugins.Add(propriaTresPartes);
@@ -1664,9 +1665,9 @@ Check("falha do seerr nao derruba o cache",
         managerState.Plugins.Clear();
         managerState.Removed.Clear();
         LocalPlugin maior = CriarEntrada(
-            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.4.0.1"),
+            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.4.1.1"),
             plugin.Id,
-            "3.4.0.1",
+            "3.4.1.1",
             "Media Bar Plus");
         managerState.Plugins.Add(atual);
         managerState.Plugins.Add(maior);
@@ -2593,6 +2594,13 @@ var logoService = new JellyfinTrendingLogoService(
     logoProvider,
     logoDirectories);
 
+// GetPreferredMetadataLanguage usa os estáticos do BaseItem; os dublês
+// respondem como uma biblioteca em pt-BR. Restaurado no fim da seção.
+ILibraryManager? libraryManagerAnterior = BaseItem.LibraryManager;
+BaseItem.LibraryManager = logoLibrary;
+logoLibraryState.LibraryOptions.PreferredMetadataLanguage = "pt-BR";
+logoLibraryState.LibraryOptions.MetadataCountryCode = "BR";
+
 var filmeSemLogo = new Movie
 {
     Id = Guid.NewGuid(),
@@ -2749,6 +2757,252 @@ LogoRequestOutcome resultadoFalha = await logoService.RequestLogoAsync(
 logoProviderState.ThrowQueueRefresh = false;
 Check("falha no pedido vira Failed",
     resultadoFalha == LogoRequestOutcome.Failed);
+
+// --- 3.4.1.0: idioma efetivo e ordem dos logos ---
+
+try
+{
+    RemoteImageInfo Imagem(
+        string url,
+        string? idioma = null,
+        double? nota = null,
+        int? largura = null) => new RemoteImageInfo
+        {
+            Url = url,
+            Language = idioma,
+            CommunityRating = nota,
+            Width = largura,
+        };
+
+    RecordingSeries NovaSerie(string caminho) => new RecordingSeries
+    {
+        Id = Guid.NewGuid(),
+        Path = caminho,
+    };
+
+    async Task<string?> Escolher(
+        RecordingSeries item,
+        params RemoteImageInfo[] imagens)
+    {
+        logoLibraryState.ExistingItem = item;
+        logoProviderState.RemoteImages = imagens;
+        logoProviderState.SavedImages.Clear();
+        logoProviderState.RemoteImageQueries.Clear();
+        logoProviderState.QueueRefreshes.Clear();
+        LogoRequestOutcome resultado = await logoService.RequestLogoAsync(
+            item.Id,
+            CancellationToken.None);
+        Check(
+            "pedido de logo tentado",
+            resultado == LogoRequestOutcome.Attempted,
+            resultado.ToString());
+        return logoProviderState.SavedImages.Count == 1
+            ? logoProviderState.SavedImages[0].Url
+            : null;
+    }
+
+    string? escolhidoPt = await Escolher(
+        NovaSerie("/media/series/pt"),
+        Imagem("http://img/ar.png", "ar", 9, 2000),
+        Imagem("http://img/en.png", "en", 9, 2000),
+        Imagem("http://img/sem-idioma.png", null, 9, 2000),
+        Imagem("http://img/pt.png", "pt", 4, 100));
+    Check(
+        "pt-BR efetivo escolhe pt",
+        escolhidoPt == "http://img/pt.png",
+        escolhidoPt ?? "null");
+
+    string? escolhidoSemIdioma = await Escolher(
+        NovaSerie("/media/series/sem-idioma"),
+        Imagem("http://img/ar.png", "ar", 9, 2000),
+        Imagem("http://img/en.png", "en", 9, 2000),
+        Imagem("http://img/sem-idioma.png", null, 4, 100));
+    Check(
+        "sem pt escolhe sem idioma",
+        escolhidoSemIdioma == "http://img/sem-idioma.png",
+        escolhidoSemIdioma ?? "null");
+
+    string? escolhidoEn = await Escolher(
+        NovaSerie("/media/series/en"),
+        Imagem("http://img/ar.png", "ar", 9, 2000),
+        Imagem("http://img/en.png", "en", 4, 100));
+    Check(
+        "sem pt e sem idioma escolhe en",
+        escolhidoEn == "http://img/en.png",
+        escolhidoEn ?? "null");
+
+    string? escolhidoAr = await Escolher(
+        NovaSerie("/media/series/ar"),
+        Imagem("http://img/ar.png", "ar", 4, 100));
+    Check(
+        "so ar escolhe ar",
+        escolhidoAr == "http://img/ar.png",
+        escolhidoAr ?? "null");
+
+    var serieEspanhol = NovaSerie("/media/series/es");
+    serieEspanhol.PreferredMetadataLanguage = "es";
+    string? escolhidoEs = await Escolher(
+        serieEspanhol,
+        Imagem("http://img/pt.png", "pt", 9, 2000),
+        Imagem("http://img/es.png", "es", 4, 100));
+    Check(
+        "sobrescrita do item vence a biblioteca",
+        escolhidoEs == "http://img/es.png",
+        escolhidoEs ?? "null");
+
+    string? escolhidoNota = await Escolher(
+        NovaSerie("/media/series/nota"),
+        Imagem("http://img/pt-larga.png", "pt", 5, 2000),
+        Imagem("http://img/pt-nota.png", "pt", 8, 100));
+    Check(
+        "nota vence largura",
+        escolhidoNota == "http://img/pt-nota.png",
+        escolhidoNota ?? "null");
+
+    string? escolhidoLargura = await Escolher(
+        NovaSerie("/media/series/largura"),
+        Imagem("http://img/pt-200.png", "pt", 8, 200),
+        Imagem("http://img/pt-300.png", "pt", 8, 300));
+    Check(
+        "largura desempata a nota",
+        escolhidoLargura == "http://img/pt-300.png",
+        escolhidoLargura ?? "null");
+
+    string? escolhidoUrl = await Escolher(
+        NovaSerie("/media/series/url"),
+        Imagem("http://img/z.png", "pt", 8, 300),
+        Imagem("http://img/a.png", "pt", 8, 300));
+    Check(
+        "url desempata em ordem estavel",
+        escolhidoUrl == "http://img/a.png",
+        escolhidoUrl ?? "null");
+
+    var filmeLogoRemoto = new RecordingMovie
+    {
+        Id = Guid.NewGuid(),
+        Path = "/media/filmes/logo-remoto",
+    };
+    logoLibraryState.ExistingItem = filmeLogoRemoto;
+    logoProviderState.RemoteImages = new[]
+    {
+        Imagem("http://img/filme-en.png", "en", 9, 2000),
+        Imagem("http://img/filme-pt.png", "pt", 4, 100),
+    };
+    logoProviderState.SavedImages.Clear();
+    logoProviderState.QueueRefreshes.Clear();
+    LogoRequestOutcome filmeRemotoResultado =
+        await logoService.RequestLogoAsync(
+            filmeLogoRemoto.Id,
+            CancellationToken.None);
+    Check(
+        "filme com logo remoto grava a escolhida",
+        filmeRemotoResultado == LogoRequestOutcome.Attempted &&
+        logoProviderState.SavedImages.Count == 1 &&
+        logoProviderState.SavedImages[0].Url == "http://img/filme-pt.png",
+        logoProviderState.SavedImages.Count == 1
+            ? logoProviderState.SavedImages[0].Url
+            : "sem imagem");
+    Check(
+        "filme com logo remoto persiste",
+        filmeLogoRemoto.ImageUpdates == 1,
+        filmeLogoRemoto.ImageUpdates.ToString(CultureInfo.InvariantCulture));
+    Check(
+        "filme com logo remoto nao enfileira refresh",
+        logoProviderState.QueueRefreshes.Count == 0,
+        logoProviderState.QueueRefreshes.Count.ToString(CultureInfo.InvariantCulture));
+
+    var filmeSemLogoRemoto = new RecordingMovie
+    {
+        Id = Guid.NewGuid(),
+        Path = "/media/filmes/sem-logo-remoto",
+    };
+    logoLibraryState.ExistingItem = filmeSemLogoRemoto;
+    logoProviderState.RemoteImages = Array.Empty<RemoteImageInfo>();
+    logoProviderState.SavedImages.Clear();
+    logoProviderState.QueueRefreshes.Clear();
+    LogoRequestOutcome filmeSemRemotoResultado =
+        await logoService.RequestLogoAsync(
+            filmeSemLogoRemoto.Id,
+            CancellationToken.None);
+    Check(
+        "filme sem logo remoto mantem o refresh",
+        filmeSemRemotoResultado == LogoRequestOutcome.Attempted &&
+        logoProviderState.SavedImages.Count == 0 &&
+        logoProviderState.QueueRefreshes.Count == 1 &&
+        filmeSemLogoRemoto.ImageUpdates == 0,
+        $"{logoProviderState.QueueRefreshes.Count}/{filmeSemLogoRemoto.ImageUpdates}");
+
+    var serieSemRemoto = new RecordingSeries
+    {
+        Id = Guid.NewGuid(),
+        Path = "/media/series/sem-logo-remoto",
+    };
+    logoLibraryState.ExistingItem = serieSemRemoto;
+    logoProviderState.RemoteImages = Array.Empty<RemoteImageInfo>();
+    logoProviderState.SavedImages.Clear();
+    logoProviderState.QueueRefreshes.Clear();
+    LogoRequestOutcome serieSemRemotoResultado =
+        await logoService.RequestLogoAsync(
+            serieSemRemoto.Id,
+            CancellationToken.None);
+    Check(
+        "serie sem logo remoto nao enfileira refresh",
+        serieSemRemotoResultado == LogoRequestOutcome.Attempted &&
+        logoProviderState.SavedImages.Count == 0 &&
+        logoProviderState.QueueRefreshes.Count == 0,
+        $"{logoProviderState.QueueRefreshes.Count}");
+
+    var serieCorrida = new RecordingSeries
+    {
+        Id = Guid.NewGuid(),
+        Path = "/media/series/corrida",
+    };
+    logoLibraryState.ExistingItem = serieCorrida;
+    logoProviderState.RemoteImages = new[]
+    {
+        Imagem("http://img/pt.png", "pt", 8, 300),
+    };
+    logoProviderState.SavedImages.Clear();
+    logoProviderState.QueueRefreshes.Clear();
+    logoProviderState.AfterRemoteImages = () => serieCorrida.SetImage(
+        new ItemImageInfo
+        {
+            Path = "/media/series/corrida/logo.png",
+            Type = ImageType.Logo,
+        },
+        0);
+    LogoRequestOutcome corridaResultado =
+        await logoService.RequestLogoAsync(
+            serieCorrida.Id,
+            CancellationToken.None);
+    logoProviderState.AfterRemoteImages = null;
+    Check(
+        "logo que aparece antes da gravacao vira Skipped",
+        corridaResultado == LogoRequestOutcome.Skipped &&
+        logoProviderState.SavedImages.Count == 0 &&
+        serieCorrida.ImageUpdates == 0,
+        corridaResultado.ToString());
+
+    logoLibraryState.ExistingItem = filmeComLogo;
+    logoProviderState.RemoteImageQueries.Clear();
+    logoProviderState.QueueRefreshes.Clear();
+    LogoRequestOutcome jaTemResultado =
+        await logoService.RequestLogoAsync(
+            filmeComLogo.Id,
+            CancellationToken.None);
+    Check(
+        "logo existente nao consulta nem sobrescreve",
+        jaTemResultado == LogoRequestOutcome.Skipped &&
+        logoProviderState.RemoteImageQueries.Count == 0 &&
+        logoProviderState.QueueRefreshes.Count == 0,
+        jaTemResultado.ToString());
+}
+finally
+{
+    BaseItem.LibraryManager = libraryManagerAnterior;
+    logoLibraryState.LibraryOptions.PreferredMetadataLanguage = string.Empty;
+    logoLibraryState.LibraryOptions.MetadataCountryCode = string.Empty;
+}
 
 var cenarioLogos = new CenarioLogos();
 Guid[] idsLogos = Enumerable.Range(1, 5)
@@ -3614,6 +3868,10 @@ public class FakeLibraryManager : DispatchProxy
 {
     public List<BaseItem> Items { get; } = new List<BaseItem>();
 
+    public List<Folder> CollectionFolders { get; } = new List<Folder>();
+
+    public LibraryOptions LibraryOptions { get; } = new LibraryOptions();
+
     public BaseItem? ExistingItem { get; set; }
 
     public BaseItem? VisibleItem { get; set; }
@@ -3626,6 +3884,8 @@ public class FakeLibraryManager : DispatchProxy
         return targetMethod.Name switch
         {
             "GetItemList" => Items,
+            "GetCollectionFolders" => CollectionFolders,
+            "GetLibraryOptions" => LibraryOptions,
             "GetItemById" when targetMethod.IsGenericMethod => CheckVisibility(args),
             "GetItemById" => ExistingItem,
             _ => throw new NotImplementedException(targetMethod.Name),
@@ -3882,6 +4142,8 @@ public class FakeProviderManager : DispatchProxy
 
     public bool ThrowRemoteImages { get; set; }
 
+    public Action? AfterRemoteImages { get; set; }
+
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {
         ArgumentNullException.ThrowIfNull(targetMethod);
@@ -3908,6 +4170,7 @@ public class FakeProviderManager : DispatchProxy
                 RemoteImageQueries.Add(new RemoteCall(
                     (BaseItem)args![0]!,
                     (RemoteImageQuery)args[1]!));
+                AfterRemoteImages?.Invoke();
                 return Task.FromResult<IEnumerable<RemoteImageInfo>>(RemoteImages);
             case "SaveImage" when args is { Length: 5 }:
                 SavedImages.Add(new SaveCall(
@@ -3931,6 +4194,23 @@ public class FakeDirectoryService : DispatchProxy
 }
 
 sealed class RecordingSeries : Series
+{
+    public int ImageUpdates { get; private set; }
+
+    public override Task UpdateToRepositoryAsync(
+        ItemUpdateType updateReason,
+        CancellationToken cancellationToken)
+    {
+        if (updateReason == ItemUpdateType.ImageUpdate)
+        {
+            ImageUpdates++;
+        }
+
+        return Task.CompletedTask;
+    }
+}
+
+sealed class RecordingMovie : Movie
 {
     public int ImageUpdates { get; private set; }
 

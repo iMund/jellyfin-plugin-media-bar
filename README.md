@@ -44,7 +44,7 @@ If you prefer to install by hand:
 1. Download `MediaBarPlus-12.0.0.zip` from the releases page, or build it with `./empacotar.sh`.
 2. Stop Jellyfin.
 3. Uninstall the original Media Bar from Dashboard > Plugins, or move its folder out of the plugins folder. Also move any old fork folder (`Media Bar_*` or `MediaBar_*`): those builds use another plugin ID, but they change the same home screen.
-4. Create a folder named `Media Bar Plus_3.4.0.0` and extract the zip into it. The zip has the DLL, `meta.json` and the logo at the root.
+4. Create a folder named `Media Bar Plus_3.4.1.0` and extract the zip into it. The zip has the DLL, `meta.json` and the logo at the root.
 5. Start Jellyfin and refresh the web page with the cache disabled.
 
 Settings from the original Media Bar or from the old fork are not migrated; settings from Media Bar Plus 3.1.x are kept. When updating from 3.1.x, the Seerr API key is moved out of the plugin XML into a server-side file automatically; you do not need to paste it again. Configure the bar again only if you came from those older builds and paste the Seerr API key. The old configuration file is left untouched.

@@ -74,34 +74,63 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
             CancellationToken cancellationToken)
         {
             BaseItem? item = _library.GetItemById(itemId);
-            if (item is null || item.IsLocked)
+            if (item is null || item.IsLocked || item.HasImage(ImageType.Logo, 0))
             {
                 return LogoRequestOutcome.Skipped;
             }
 
             try
             {
-                if (item is Series)
+                var query = new RemoteImageQuery(string.Empty)
                 {
-                    return await RequestSeriesLogoAsync(item, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-
-                var options = new MetadataRefreshOptions(_directoryService)
-                {
-                    MetadataRefreshMode = MetadataRefreshMode.None,
-                    ImageRefreshMode = MetadataRefreshMode.FullRefresh,
-                    ReplaceAllImages = false,
-                    ReplaceImages = Array.Empty<ImageType>(),
-                    RefreshPaths = new[]
-                    {
-                        string.IsNullOrWhiteSpace(item.Path)
-                            ? item.Id.ToString("N", CultureInfo.InvariantCulture)
-                            : item.Path,
-                    },
+                    ImageType = ImageType.Logo,
+                    IncludeAllLanguages = true,
+                    IncludeDisabledProviders = false,
                 };
 
-                _providers.QueueRefresh(itemId, options, RefreshPriority.Low);
+                IEnumerable<RemoteImageInfo> images =
+                    await _providers.GetAvailableRemoteImages(
+                        item,
+                        query,
+                        cancellationToken).ConfigureAwait(false);
+
+                // A logo may have been chosen manually or by another request while
+                // the remote sources were being queried. Never overwrite it.
+                if (item.HasImage(ImageType.Logo, 0))
+                {
+                    return LogoRequestOutcome.Skipped;
+                }
+
+                RemoteImageInfo? chosen = ChooseLogo(
+                    images,
+                    item.GetPreferredMetadataLanguage());
+
+                if (chosen is not null && !string.IsNullOrWhiteSpace(chosen.Url))
+                {
+                    await _providers.SaveImage(
+                        item,
+                        chosen.Url,
+                        ImageType.Logo,
+                        null,
+                        cancellationToken).ConfigureAwait(false);
+
+                    // SaveImage writes the file and sets the path in memory; the
+                    // repository update is what makes the logo survive a restart.
+                    await item.UpdateToRepositoryAsync(
+                        ItemUpdateType.ImageUpdate,
+                        cancellationToken).ConfigureAwait(false);
+
+                    return LogoRequestOutcome.Attempted;
+                }
+
+                // Series have seasons and episodes of their own; a refresh here
+                // would reconcile the whole tree just to look for a logo.
+                if (item is Series)
+                {
+                    return LogoRequestOutcome.Attempted;
+                }
+
+                QueueRefreshFallback(itemId, item);
                 return LogoRequestOutcome.Attempted;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -114,41 +143,23 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
             }
         }
 
-        private async Task<LogoRequestOutcome> RequestSeriesLogoAsync(
-            BaseItem series,
-            CancellationToken cancellationToken)
+        private void QueueRefreshFallback(Guid itemId, BaseItem item)
         {
-            var query = new RemoteImageQuery(string.Empty)
+            var options = new MetadataRefreshOptions(_directoryService)
             {
-                ImageType = ImageType.Logo,
-                IncludeAllLanguages = true,
-                IncludeDisabledProviders = false,
+                MetadataRefreshMode = MetadataRefreshMode.None,
+                ImageRefreshMode = MetadataRefreshMode.FullRefresh,
+                ReplaceAllImages = false,
+                ReplaceImages = Array.Empty<ImageType>(),
+                RefreshPaths = new[]
+                {
+                    string.IsNullOrWhiteSpace(item.Path)
+                        ? item.Id.ToString("N", CultureInfo.InvariantCulture)
+                        : item.Path,
+                },
             };
 
-            IEnumerable<RemoteImageInfo> images =
-                await _providers.GetAvailableRemoteImages(series, query, cancellationToken)
-                    .ConfigureAwait(false);
-
-            RemoteImageInfo? chosen = ChooseLogo(images, series.PreferredMetadataLanguage);
-            if (chosen is null || string.IsNullOrWhiteSpace(chosen.Url))
-            {
-                return LogoRequestOutcome.Attempted;
-            }
-
-            await _providers.SaveImage(
-                series,
-                chosen.Url,
-                ImageType.Logo,
-                null,
-                cancellationToken).ConfigureAwait(false);
-
-            // SaveImage writes the file and sets the path in memory; the repository
-            // update is what makes the logo survive a restart.
-            await series.UpdateToRepositoryAsync(
-                ItemUpdateType.ImageUpdate,
-                cancellationToken).ConfigureAwait(false);
-
-            return LogoRequestOutcome.Attempted;
+            _providers.QueueRefresh(itemId, options, RefreshPriority.Low);
         }
 
         private static RemoteImageInfo? ChooseLogo(
@@ -170,23 +181,48 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
             }
 
             string preferred = preferredLanguage?.Trim() ?? string.Empty;
-            if (preferred.Length > 0)
-            {
-                RemoteImageInfo? translated = usable
-                    .Where(image => string.Equals(
-                        image.Language,
-                        preferred,
-                        StringComparison.OrdinalIgnoreCase))
-                    .OrderByDescending(image => image.Width ?? 0)
-                    .FirstOrDefault();
+            string preferredPrefix = preferred.Length >= 2
+                ? preferred[..2]
+                : preferred;
 
-                if (translated is not null)
-                {
-                    return translated;
-                }
+            return usable
+                .OrderBy(image => LanguageRank(image, preferred, preferredPrefix))
+                .ThenByDescending(image => image.CommunityRating ?? 0)
+                .ThenByDescending(image => image.Width ?? 0)
+                .ThenBy(image => image.Url, StringComparer.Ordinal)
+                .First();
+        }
+
+        private static int LanguageRank(
+            RemoteImageInfo image,
+            string preferred,
+            string preferredPrefix)
+        {
+            string language = image.Language?.Trim() ?? string.Empty;
+
+            if (preferred.Length > 0 &&
+                (string.Equals(language, preferred, StringComparison.OrdinalIgnoreCase) ||
+                 (preferredPrefix.Length == 2 &&
+                  language.Length >= 2 &&
+                  string.Equals(
+                      language[..2],
+                      preferredPrefix,
+                      StringComparison.OrdinalIgnoreCase))))
+            {
+                return 0;
             }
 
-            return usable.OrderByDescending(image => image.Width ?? 0).First();
+            if (language.Length == 0)
+            {
+                return 1;
+            }
+
+            if (string.Equals(language, "en", StringComparison.OrdinalIgnoreCase))
+            {
+                return 2;
+            }
+
+            return 3;
         }
     }
 }

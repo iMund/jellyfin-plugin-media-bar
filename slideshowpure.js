@@ -1757,6 +1757,9 @@ const LocalizationUtils = {
   },
 };
 
+let cachedPlaybackManager = null;
+let playbackChunkId = 700000000;
+
 const ApiUtils = {
 
   itemFieldsQuery() {
@@ -2225,63 +2228,156 @@ const ApiUtils = {
     };
   },
 
-  async playItem(itemId) {
+  playItem(itemId) {
+    const item = STATE.slideshow.loadedItems[itemId];
+    const playItemData = item && item.Id ? item : { Id: itemId };
+    const manager = this.resolvePlaybackManager();
+
+    if (!manager) {
+      console.warn("Media Bar: playback manager not found, opening details");
+      this.openItemDetails(itemId);
+      return false;
+    }
+
     try {
-      const sessionId = await this.getSessionId();
-      if (!sessionId) {
-        console.error("Session ID not found.");
-        return false;
+      const result = manager.play({ items: [playItemData] });
+      if (result && typeof result.catch === "function") {
+        result.catch((error) => {
+          console.error("Media Bar: play failed:", error);
+          if (this.isOnPage()) {
+            this.openItemDetails(itemId);
+          }
+        });
       }
 
-      const playUrl = `${STATE.jellyfinData.serverAddress}/Sessions/${sessionId}/Playing?playCommand=PlayNow&itemIds=${itemId}`;
-      const playResponse = await fetch(playUrl, {
-        method: "POST",
-        headers: this.getAuthHeaders(),
-      });
-
-      if (!playResponse.ok) {
-        throw new Error(
-          `Failed to send play command: ${playResponse.statusText}`,
-        );
-      }
-
-      console.log("Play command sent successfully to session:", sessionId);
       return true;
     } catch (error) {
-      console.error("Error sending play command:", error);
+      console.error("Media Bar: play failed:", error);
+      this.openItemDetails(itemId);
       return false;
     }
   },
 
-  async getSessionId() {
+  resolvePlaybackManager() {
+    if (cachedPlaybackManager) {
+      return cachedPlaybackManager;
+    }
+
+    if (
+      window.playbackManager &&
+      typeof window.playbackManager.play === "function"
+    ) {
+      cachedPlaybackManager = window.playbackManager;
+      return cachedPlaybackManager;
+    }
+
+    if (
+      window.Emby &&
+      window.Emby.playbackManager &&
+      typeof window.Emby.playbackManager.play === "function"
+    ) {
+      cachedPlaybackManager = window.Emby.playbackManager;
+      return cachedPlaybackManager;
+    }
+
     try {
-      const response = await fetch(
-        `${
-          STATE.jellyfinData.serverAddress
-        }/Sessions?deviceId=${encodeURIComponent(STATE.jellyfinData.deviceId)}`,
-        {
-          headers: this.getAuthHeaders(),
-        },
-      );
+      const chunk = self.webpackChunk;
+      if (Array.isArray(chunk)) {
+        let require = null;
+        chunk.push([
+          [`mediabar-playback-${++playbackChunkId}`],
+          {},
+          (webpackRequire) => {
+            require = webpackRequire;
+          },
+        ]);
 
-      if (!response.ok) {
-        throw new Error(`Failed to fetch session data: ${response.statusText}`);
+        if (require && require.m) {
+          const factories = Object.keys(require.m).filter((id) => {
+            let source = "";
+            try {
+              source = String(require.m[id]);
+            } catch (error) {
+              return false;
+            }
+
+            return (
+              source.includes("playbackManager") &&
+              source.includes("getCurrentPlayer") &&
+              source.includes("queueNext")
+            );
+          });
+
+          for (const id of factories) {
+            let exports = null;
+            try {
+              exports = require(id);
+            } catch (error) {
+              continue;
+            }
+
+            const manager = this.findPlaybackManager(exports);
+            if (manager) {
+              cachedPlaybackManager = manager;
+              return cachedPlaybackManager;
+            }
+          }
+        }
       }
-
-      const sessions = await response.json();
-
-      if (!sessions || sessions.length === 0) {
-        console.warn(
-          "No sessions found for deviceId:",
-          STATE.jellyfinData.deviceId,
-        );
-        return null;
-      }
-
-      return sessions[0].Id;
     } catch (error) {
-      console.error("Error fetching session data:", error);
+      console.warn("Media Bar: playback manager discovery failed:", error);
+    }
+
+    return null;
+  },
+
+  findPlaybackManager(exports) {
+    if (!exports) {
       return null;
+    }
+
+    const candidates = [exports];
+    if (typeof exports === "object") {
+      for (const key of Object.keys(exports)) {
+        try {
+          candidates.push(exports[key]);
+        } catch (error) {
+
+        }
+      }
+    }
+
+    for (const candidate of candidates) {
+      if (
+        candidate &&
+        typeof candidate.play === "function" &&
+        typeof candidate.getPlayerInfo === "function" &&
+        typeof candidate.getCurrentPlayer === "function" &&
+        typeof candidate.queueNext === "function"
+      ) {
+        return candidate;
+      }
+    }
+
+    return null;
+  },
+
+  isOnPage() {
+    const container = document.getElementById("slides-container");
+    return !!(container && container.isConnected);
+  },
+
+  openItemDetails(itemId) {
+    const url = `/details?id=${itemId}&serverId=${STATE.jellyfinData.serverId}`;
+
+    if (
+      window.Emby &&
+      window.Emby.Page &&
+      typeof window.Emby.Page.show === "function"
+    ) {
+      window.Emby.Page.show(url);
+    } else {
+      window.location.href = `#${url}`;
     }
   },
 
