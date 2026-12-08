@@ -29,6 +29,7 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
         private readonly ISeerrClient _seerrClient;
         private readonly ITrendingLibraryLookup _lookup;
         private readonly ITrendingCacheStore _store;
+        private readonly ISeerrApiKeyStore _secrets;
         private readonly ILogger<TrendingService> _logger;
         private readonly SemaphoreSlim _gate = new SemaphoreSlim(1, 1);
         private readonly object _cacheLock = new object();
@@ -40,12 +41,14 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
             ISeerrClient seerrClient,
             ITrendingLibraryLookup lookup,
             ITrendingCacheStore store,
+            ISeerrApiKeyStore secrets,
             ILogger<TrendingService> logger)
         {
             _configuration = configuration;
             _seerrClient = seerrClient;
             _lookup = lookup;
             _store = store;
+            _secrets = secrets;
             _logger = logger;
         }
 
@@ -61,11 +64,12 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
             {
                 EnsureLoadedLocked();
 
+                string apiKey = _secrets.Read().Key ?? string.Empty;
                 string hash = PluginConfiguration.TrendingSourceHash(
                     config.TrendingUrl,
                     config.TrendingWindow,
                     config.TrendingPages,
-                    config.TrendingApiKey);
+                    apiKey);
                 TrendingCache? cache = _cache;
 
                 if (cache is null ||
@@ -159,7 +163,7 @@ namespace Jellyfin.Plugin.MediaBarPlus.Services
             }
 
             string? url = PluginConfiguration.NormalizeTrendingBaseUrl(config.TrendingUrl);
-            string apiKey = config.TrendingApiKey?.Trim() ?? string.Empty;
+            string apiKey = _secrets.Read().Key ?? string.Empty;
 
             if (url is null || apiKey.Length == 0)
             {

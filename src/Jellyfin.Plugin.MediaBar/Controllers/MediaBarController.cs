@@ -20,15 +20,18 @@ namespace Jellyfin.Plugin.MediaBarPlus.Controllers
         private readonly ITrendingService? _trendingService;
         private readonly IPluginManager? _pluginManager;
         private readonly ILogger<MediaBarPlugin>? _logger;
+        private readonly ISeerrApiKeyStore? _secrets;
 
         public MediaBarController(
             ITrendingService? trendingService = null,
             IPluginManager? pluginManager = null,
-            ILogger<MediaBarPlugin>? logger = null)
+            ILogger<MediaBarPlugin>? logger = null,
+            ISeerrApiKeyStore? secrets = null)
         {
             _trendingService = trendingService;
             _pluginManager = pluginManager;
             _logger = logger;
+            _secrets = secrets;
         }
 
         [HttpGet("{file}")]
@@ -116,6 +119,125 @@ namespace Jellyfin.Plugin.MediaBarPlus.Controllers
             }
 
             return Ok(await _trendingService.RefreshAsync(true, cancellationToken));
+        }
+
+        [Authorize(Policy = Policies.RequiresElevation)]
+        [HttpGet("Secrets")]
+        public ActionResult<SeerrSecretsResponse> GetSecrets()
+        {
+            Response.Headers.CacheControl = "no-store";
+
+            if (_secrets is null)
+            {
+                return StatusCode(StatusCodes.Status503ServiceUnavailable);
+            }
+
+            return Ok(new SeerrSecretsResponse
+            {
+                HasSeerrApiKey = _secrets.Read().HasKey,
+            });
+        }
+
+        [Authorize(Policy = Policies.RequiresElevation)]
+        [HttpPost("Secrets")]
+        public ActionResult<SeerrSecretsResponse> SetSecrets([FromBody] SeerrSecretsRequest? request)
+        {
+            Response.Headers.CacheControl = "no-store";
+
+            if (_secrets is null)
+            {
+                return StatusCode(StatusCodes.Status503ServiceUnavailable);
+            }
+
+            if (request is null)
+            {
+                return BadRequest(new SeerrSecretsError { Error = "Invalid request." });
+            }
+
+            if (request.ClearSeerrApiKey && !string.IsNullOrWhiteSpace(request.SeerrApiKey))
+            {
+                return BadRequest(new SeerrSecretsError { Error = "Invalid request." });
+            }
+
+            if (request.ClearSeerrApiKey)
+            {
+                MediaBarPlugin? plugin = MediaBarPlugin.Instance;
+                if (plugin is null)
+                {
+                    return StatusCode(
+                        StatusCodes.Status500InternalServerError,
+                        new SeerrSecretsError { Error = "Could not remove the API key." });
+                }
+
+                if (!plugin.DiscardLegacySeerrApiKey())
+                {
+                    return StatusCode(
+                        StatusCodes.Status500InternalServerError,
+                        new SeerrSecretsError { Error = "Could not remove the API key." });
+                }
+
+                try
+                {
+                    _secrets.Clear();
+                }
+                catch (IOException)
+                {
+                    return StatusCode(
+                        StatusCodes.Status500InternalServerError,
+                        new SeerrSecretsError { Error = "Could not remove the API key." });
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    return StatusCode(
+                        StatusCodes.Status500InternalServerError,
+                        new SeerrSecretsError { Error = "Could not remove the API key." });
+                }
+
+                return Ok(new SeerrSecretsResponse { HasSeerrApiKey = false });
+            }
+
+            string key = request.SeerrApiKey ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                return Ok(new SeerrSecretsResponse
+                {
+                    HasSeerrApiKey = _secrets.Read().HasKey,
+                });
+            }
+
+            try
+            {
+                _secrets.SetKey(key);
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(new SeerrSecretsError { Error = ex.Message });
+            }
+            catch (IOException)
+            {
+                return StatusCode(
+                    StatusCodes.Status500InternalServerError,
+                    new SeerrSecretsError { Error = "Could not save the API key." });
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return StatusCode(
+                    StatusCodes.Status500InternalServerError,
+                    new SeerrSecretsError { Error = "Could not save the API key." });
+            }
+
+            MediaBarPlugin? current = MediaBarPlugin.Instance;
+            if (current is null || !current.DiscardLegacySeerrApiKey())
+            {
+                return StatusCode(
+                    StatusCodes.Status500InternalServerError,
+                    new SeerrSecretsError { Error = "The API key was saved, but the old file was not cleaned." });
+            }
+
+            return Ok(new SeerrSecretsResponse
+            {
+                HasSeerrApiKey = _secrets.Read().HasKey,
+            });
         }
 
         private Guid? CurrentUserId()

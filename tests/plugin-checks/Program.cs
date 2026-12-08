@@ -28,6 +28,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 if (args.Length == 2 && args[0] == "--metadata")
@@ -283,12 +284,10 @@ Check("claim invalido nao e aceito",
 
 Guid mediaBarPlusId = Guid.Parse("9d98372c-f86d-4053-b058-403201e4484b");
 Guid originalMediaBarId = Guid.Parse("08f615ea-2107-4f04-89cc-091035f54448");
+string pastaIdentidade = CriarPastaDeTeste("mediabar-identidade");
+try
 {
-    IApplicationPaths pluginPaths = DispatchProxy.Create<IApplicationPaths, FakeApplicationPaths>();
-    var paths = (FakeApplicationPaths)(object)pluginPaths;
-    paths.PluginsPath = Path.Combine(Path.GetTempPath(), "mediabar-plugin-test");
-    paths.PluginConfigurationsPath =
-        Path.Combine(Path.GetTempPath(), "mediabar-plugin-test-config");
+    (IApplicationPaths pluginPaths, FakeApplicationPaths paths) = CriarPaths(pastaIdentidade);
 
     IPluginManager installed = DispatchProxy.Create<IPluginManager, FakePluginManager>();
     ((FakePluginManager)(object)installed).InstalledId = originalMediaBarId;
@@ -312,19 +311,19 @@ Guid originalMediaBarId = Guid.Parse("08f615ea-2107-4f04-89cc-091035f54448");
     Assembly pluginAssembly = typeof(MediaBarPlugin).Assembly;
     Check("assembly do plugin tem o nome novo",
         pluginAssembly.GetName().Name == "Jellyfin.Plugin.MediaBarPlus",
-        pluginAssembly.GetName().Name);
+        pluginAssembly.GetName().Name ?? "");
     Check("assembly do plugin tem a versao",
-        pluginAssembly.GetName().Version?.ToString() == "3.1.1.0",
-        pluginAssembly.GetName().Version?.ToString());
+        pluginAssembly.GetName().Version?.ToString() == "3.2.0.0",
+        pluginAssembly.GetName().Version?.ToString() ?? "");
     Check("assembly do plugin tem o titulo novo",
         pluginAssembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title == "Media Bar Plus",
-        pluginAssembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title);
+        pluginAssembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title ?? "");
     Check("assembly do plugin tem o produto novo",
         pluginAssembly.GetCustomAttribute<AssemblyProductAttribute>()?.Product == "Media Bar Plus",
-        pluginAssembly.GetCustomAttribute<AssemblyProductAttribute>()?.Product);
+        pluginAssembly.GetCustomAttribute<AssemblyProductAttribute>()?.Product ?? "");
     Check("assembly do plugin credita o dono",
         pluginAssembly.GetCustomAttribute<AssemblyCompanyAttribute>()?.Company == "Tavares",
-        pluginAssembly.GetCustomAttribute<AssemblyCompanyAttribute>()?.Company);
+        pluginAssembly.GetCustomAttribute<AssemblyCompanyAttribute>()?.Company ?? "");
     Check("assembly do plugin credita os autores originais",
         pluginAssembly.GetCustomAttribute<AssemblyDescriptionAttribute>()?.Description?.Contains(
             "MakD and IAmParadox27",
@@ -360,6 +359,10 @@ Guid originalMediaBarId = Guid.Parse("08f615ea-2107-4f04-89cc-091035f54448");
     Check("aviso do original nao vai para o xml",
         !xml.ToString().Contains("OriginalMediaBarInstalled", StringComparison.Ordinal));
 }
+finally
+{
+    Directory.Delete(pastaIdentidade, true);
+}
 
 MethodInfo? webConfigMethod = typeof(MediaBarController).GetMethod("GetWebConfig");
 Check("WebConfig exige autenticacao",
@@ -371,7 +374,7 @@ RouteAttribute? controllerRoute = typeof(MediaBarController)
     .FirstOrDefault();
 Check("rota propria do plugin",
     controllerRoute?.Template == "MediaBarPlus",
-    controllerRoute?.Template);
+    controllerRoute?.Template ?? "");
 Check("Avatar/List removido",
     typeof(MediaBarController).GetMethod("GetAvatarsList") is null);
 
@@ -970,17 +973,17 @@ var serviceConfig = new PluginConfiguration
 {
     TrendingEnabled = true,
     TrendingUrl = "http://seerr:5055",
-    TrendingApiKey = "chave-de-teste",
     TrendingWindow = "day",
     TrendingPages = 3,
 };
+var serviceSecrets = new FakeSeerrApiKeyStore("chave-de-teste");
 var serviceProvider = new FixedConfigurationProvider(serviceConfig);
 Guid testUserId = Guid.NewGuid();
 string serviceHash = PluginConfiguration.TrendingSourceHash(
     serviceConfig.TrendingUrl,
     serviceConfig.TrendingWindow,
     serviceConfig.TrendingPages,
-    serviceConfig.TrendingApiKey);
+    serviceSecrets.Key!);
 
 var serviceCache = new TrendingCache
 {
@@ -1002,6 +1005,7 @@ var service = new TrendingService(
     serviceSeerr,
     serviceLookup,
     serviceStore,
+    serviceSecrets,
     NullLogger<TrendingService>.Instance);
 
 TrendingResponse current = service.GetCurrent(testUserId);
@@ -1074,6 +1078,7 @@ service = new TrendingService(
     serviceSeerr,
     serviceLookup,
     serviceStore,
+    serviceSecrets,
     NullLogger<TrendingService>.Instance);
 current = service.GetCurrent(testUserId);
 Check("item removido e descartado",
@@ -1099,6 +1104,7 @@ service = new TrendingService(
     serviceSeerr,
     serviceLookup,
     serviceStore,
+    serviceSecrets,
     NullLogger<TrendingService>.Instance);
 serviceLookup.HiddenItemIds[restrictedUserId] = new HashSet<string> { "guid-b" };
 serviceLookup.ValidItemIds.Remove("guid-a");
@@ -1142,6 +1148,7 @@ service = new TrendingService(
     serviceSeerr,
     serviceLookup,
     serviceStore,
+    serviceSecrets,
     NullLogger<TrendingService>.Instance);
 current = service.GetCurrent(testUserId);
 Check("leitura corta a resposta em 100",
@@ -1157,7 +1164,6 @@ Check("refresh sem url nao esta configurado",
 Check("refresh sem url nao chama o seerr", serviceSeerr.Calls == 0);
 
 serviceConfig.TrendingUrl = "http://seerr:5055";
-serviceConfig.TrendingApiKey = "chave-de-teste";
 serviceSeerr.Result = new SeerrTrendingFetchResult
 {
     Candidates = new[]
@@ -1223,6 +1229,37 @@ Check("tarefa desligada nao chama o seerr",
     serviceSeerr.Calls.ToString());
 Check("tarefa desligada devolve disabled", disabled.Error == "disabled", disabled.Error ?? "null");
 serviceConfig.TrendingEnabled = true;
+
+serviceSecrets.Key = null;
+serviceConfig.TrendingApiKey = "chave-so-na-config";
+int callsBeforeMissingStoreKey = serviceSeerr.Calls;
+TrendingRefreshResult semChaveNoStore = await service.RefreshAsync(
+    true,
+    CancellationToken.None);
+Check("chave so na config nao configura o servico",
+    !semChaveNoStore.Configured &&
+    semChaveNoStore.Error == "configure first" &&
+    serviceSeerr.Calls == callsBeforeMissingStoreKey,
+    semChaveNoStore.Error ?? "null");
+serviceConfig.TrendingApiKey = string.Empty;
+
+serviceSecrets.Key = "chave-de-teste";
+serviceStore.Cache = new TrendingCache
+{
+    SourceHash = serviceHash,
+    UpdatedAt = DateTimeOffset.UtcNow.AddHours(-1),
+    Items = new List<TrendingItem>
+    {
+        new() { MediaType = "movie", TmdbId = 10, ItemId = "guid-10" },
+    },
+};
+int callsBeforeKeyChange = serviceSeerr.Calls;
+serviceSecrets.Key = "outra-chave-de-teste";
+await service.RefreshAsync(false, CancellationToken.None);
+Check("trocar a chave do store invalida o cache",
+    serviceSeerr.Calls == callsBeforeKeyChange + 1,
+    serviceSeerr.Calls.ToString());
+serviceSecrets.Key = "chave-de-teste";
 
 serviceStore.Cache = new TrendingCache
 {
@@ -1474,9 +1511,9 @@ Check("falha do seerr nao derruba o cache",
         MediaBarPlugin plugin = CriarPlugin(paths, serializer, manager);
 
         LocalPlugin atual = CriarEntrada(
-            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.1.1.0"),
+            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.2.0.0"),
             plugin.Id,
-            "3.1.1.0",
+            "3.2.0.0",
             "Media Bar Plus",
             plugin);
         LocalPlugin antiga = CriarEntrada(
@@ -1513,9 +1550,9 @@ Check("falha do seerr nao derruba o cache",
         managerState.Plugins.Clear();
         managerState.Removed.Clear();
         LocalPlugin propriaTresPartes = CriarEntrada(
-            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.1.1"),
+            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.2.0"),
             plugin.Id,
-            "3.1.1",
+            "3.2.0",
             "Media Bar Plus");
         managerState.Plugins.Add(atual);
         managerState.Plugins.Add(propriaTresPartes);
@@ -1527,9 +1564,9 @@ Check("falha do seerr nao derruba o cache",
         managerState.Plugins.Clear();
         managerState.Removed.Clear();
         LocalPlugin maior = CriarEntrada(
-            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.1.2.0"),
+            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.2.0.1"),
             plugin.Id,
-            "3.1.2.0",
+            "3.2.0.1",
             "Media Bar Plus");
         managerState.Plugins.Add(atual);
         managerState.Plugins.Add(maior);
@@ -1604,9 +1641,9 @@ Check("falha do seerr nao derruba o cache",
         MediaBarPlugin plugin = CriarPlugin(paths, serializer, manager);
 
         LocalPlugin atual = CriarEntrada(
-            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.1.1.0"),
+            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.2.0.0"),
             plugin.Id,
-            "3.1.1.0",
+            "3.2.0.0",
             "Media Bar Plus",
             plugin);
         LocalPlugin antiga = CriarEntrada(
@@ -1643,6 +1680,770 @@ Check("falha do seerr nao derruba o cache",
         Directory.Delete(pasta, true);
     }
 }
+// --- Segredo da API do Seerr (3.2.0.0) ---
+
+{
+    string pasta = CriarPastaDeTeste("mediabar-segredo-store");
+    try
+    {
+        (IApplicationPaths paths, FakeApplicationPaths state) = CriarPaths(pasta);
+        string pastaSegredo = Path.Combine(state.DataPath!, "MediaBarPlus");
+        string arquivo = Path.Combine(pastaSegredo, "seerr-api-key");
+        var store = new SeerrApiKeyStore(paths, NullLogger<SeerrApiKeyStore>.Instance);
+
+        Check("segredo ausente devolve Absent",
+            store.Read() is { Status: SeerrApiKeyStatus.Absent, Key: null },
+            store.Read().Status.ToString());
+
+        Directory.CreateDirectory(pastaSegredo);
+        File.WriteAllText(arquivo, "  chave-presente  ");
+        SeerrApiKeySnapshot presente = store.Read();
+        Check("segredo presente devolve a chave trimada",
+            presente.Status == SeerrApiKeyStatus.Present && presente.Key == "chave-presente",
+            presente.Key ?? "null");
+        Check("snapshot nao mostra a chave no texto",
+            !presente.ToString().Contains("chave-presente", StringComparison.Ordinal),
+            presente.ToString());
+
+        File.WriteAllText(arquivo, "   ");
+        Check("segredo vazio devolve Absent",
+            store.Read().Status == SeerrApiKeyStatus.Absent,
+            store.Read().Status.ToString());
+
+        File.WriteAllText(arquivo, new string('a', SeerrApiKeyStore.MaxKeyLength + 1));
+        Check("segredo maior que o limite vira Unreadable",
+            store.Read().Status == SeerrApiKeyStatus.Unreadable,
+            store.Read().Status.ToString());
+
+        File.WriteAllText(arquivo, "chave\ncom-controle");
+        Check("segredo com controle vira Unreadable",
+            store.Read().Status == SeerrApiKeyStatus.Unreadable,
+            store.Read().Status.ToString());
+
+        File.WriteAllBytes(arquivo, new byte[] { 0x61, 0xFF, 0x62 });
+        Check("segredo com utf-8 invalido vira Unreadable",
+            store.Read().Status == SeerrApiKeyStatus.Unreadable,
+            store.Read().Status.ToString());
+
+        File.WriteAllText(arquivo, "chave", Encoding.Unicode);
+        Check("segredo em utf-16 vira Unreadable",
+            store.Read().Status == SeerrApiKeyStatus.Unreadable,
+            store.Read().Status.ToString());
+
+        File.WriteAllBytes(
+            arquivo,
+            new byte[] { 0xEF, 0xBB, 0xBF }
+                .Concat(Encoding.UTF8.GetBytes("chave-com-bom"))
+                .ToArray());
+        SeerrApiKeySnapshot comBom = store.Read();
+        Check("segredo com bom utf-8 e lido sem o bom",
+            comBom.Status == SeerrApiKeyStatus.Present && comBom.Key == "chave-com-bom",
+            comBom.Key ?? "null");
+
+        File.Delete(arquivo);
+        Directory.CreateDirectory(arquivo);
+        Check("diretorio no lugar do segredo vira Unreadable",
+            store.Read().Status == SeerrApiKeyStatus.Unreadable,
+            store.Read().Status.ToString());
+        Directory.Delete(arquivo);
+
+        store.SetKey("chave-nova");
+        Check("SetKey grava a chave e cria o arquivo",
+            File.Exists(arquivo) && store.Read().Key == "chave-nova",
+            store.Read().Key ?? "null");
+
+        if (!OperatingSystem.IsWindows())
+        {
+            Check("SetKey cria o arquivo com 0600",
+                File.GetUnixFileMode(arquivo) ==
+                    (UnixFileMode.UserRead | UnixFileMode.UserWrite),
+                File.GetUnixFileMode(arquivo).ToString());
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(
+                arquivo,
+                UnixFileMode.UserRead |
+                UnixFileMode.UserWrite |
+                UnixFileMode.GroupRead |
+                UnixFileMode.OtherRead);
+            store.SetKey("chave-corrigida");
+            Check("SetKey corrige arquivo 0644 para 0600",
+                File.GetUnixFileMode(arquivo) ==
+                    (UnixFileMode.UserRead | UnixFileMode.UserWrite),
+                File.GetUnixFileMode(arquivo).ToString());
+        }
+
+        string temporarioOrfao = Path.Combine(pastaSegredo, "seerr-api-key.orfao.tmp");
+        File.WriteAllText(temporarioOrfao, "lixo");
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(
+                temporarioOrfao,
+                UnixFileMode.UserRead |
+                UnixFileMode.UserWrite |
+                UnixFileMode.GroupRead |
+                UnixFileMode.OtherRead);
+        }
+
+        store.SetKey("chave-limpa");
+        if (!OperatingSystem.IsWindows())
+        {
+            Check("SetKey deixa o final 0600 mesmo com temporario 0644",
+                File.GetUnixFileMode(arquivo) ==
+                    (UnixFileMode.UserRead | UnixFileMode.UserWrite),
+                File.GetUnixFileMode(arquivo).ToString());
+        }
+
+        Check("SetKey remove o temporario orfao",
+            !File.Exists(temporarioOrfao));
+
+        Check("SetKey recusa chave acima de 512",
+            Lancou<ArgumentException>(() =>
+                store.SetKey(new string('a', SeerrApiKeyStore.MaxKeyLength + 1))) &&
+            store.Read().Key == "chave-limpa",
+            store.Read().Key ?? "null");
+
+        Check("SetKey recusa controle antes do trim",
+            Lancou<ArgumentException>(() => store.SetKey("chave-limpada\n")) &&
+            store.Read().Key == "chave-limpa",
+            store.Read().Key ?? "null");
+
+        store.SetKey("   ");
+        Check("SetKey em branco apaga a chave",
+            store.Read().Status == SeerrApiKeyStatus.Absent && !File.Exists(arquivo),
+            store.Read().Status.ToString());
+
+        store.SetKey("para-apagar");
+        File.WriteAllText(temporarioOrfao, "lixo");
+        store.Clear();
+        Check("Clear apaga o arquivo e os temporarios",
+            !File.Exists(arquivo) &&
+            !File.Exists(temporarioOrfao) &&
+            store.Read().Status == SeerrApiKeyStatus.Absent,
+            store.Read().Status.ToString());
+
+        if (!OperatingSystem.IsWindows() && Environment.UserName != "root")
+        {
+            store.SetKey("chave-protegida");
+            UnixFileMode modoOriginal = File.GetUnixFileMode(pastaSegredo);
+            File.SetUnixFileMode(
+                pastaSegredo,
+                UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            bool clearFalhou = false;
+            try
+            {
+                store.Clear();
+            }
+            catch (IOException)
+            {
+                clearFalhou = true;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                clearFalhou = true;
+            }
+            finally
+            {
+                File.SetUnixFileMode(pastaSegredo, modoOriginal);
+            }
+
+            Check("Clear falha quando nao consegue apagar e mantem a chave",
+                clearFalhou && store.Read().Key == "chave-protegida",
+                clearFalhou ? "chave sumiu" : "Clear nao falhou");
+        }
+
+        string[] concorrentes = Enumerable.Range(0, 10)
+            .Select(i => $"chave-{i:D2}")
+            .ToArray();
+        var tarefas = new List<Task>();
+        foreach (string chave in concorrentes)
+        {
+            tarefas.Add(Task.Run(() => store.SetKey(chave)));
+            tarefas.Add(Task.Run(() => _ = store.Read()));
+        }
+
+        await Task.WhenAll(tarefas);
+        SeerrApiKeySnapshot final = store.Read();
+        Check("escritas concorrentes deixam uma chave inteira",
+            final.Status == SeerrApiKeyStatus.Present &&
+            final.Key is not null &&
+            concorrentes.Contains(final.Key, StringComparer.Ordinal),
+            final.Key ?? "null");
+
+        var logger = new RecordingLogger<SeerrApiKeyStore>();
+        var storeComLog = new SeerrApiKeyStore(paths, logger);
+        string chaveLog = "chave-secreta-de-32-caracteres-ok";
+        storeComLog.SetKey(chaveLog);
+        _ = storeComLog.Read();
+        File.WriteAllText(arquivo, "chave\ncom-controle");
+        _ = storeComLog.Read();
+        storeComLog.Clear();
+        bool vazou = logger.Messages.Any(message =>
+            message.Contains(chaveLog, StringComparison.Ordinal) ||
+            message.Contains(chaveLog[..8], StringComparison.Ordinal));
+        Check("logs do segredo nao tem a chave nem pedaco dela",
+            !vazou,
+            vazou ? "chave no log" : "ok");
+    }
+    finally
+    {
+        Directory.Delete(pasta, true);
+    }
+}
+
+// --- Migracao da chave legada (3.1.x) ---
+
+{
+    string pasta = CriarPastaDeTeste("mediabar-segredo-migracao");
+    try
+    {
+        (IApplicationPaths paths, FakeApplicationPaths state) = CriarPaths(pasta);
+        string xml = Path.Combine(
+            state.PluginConfigurationsPath!,
+            "Jellyfin.Plugin.MediaBarPlus.xml");
+        File.WriteAllText(xml, XmlComChave("http://seerr:5055", "chave-antiga"));
+        File.WriteAllText(xml + ".bak", XmlComChave("http://backup:5055", "chave-antiga"));
+
+        (IXmlSerializer serializer, _) = CriarXmlSerializer(null);
+        IPluginManager manager = DispatchProxy.Create<IPluginManager, FakePluginManager>();
+        var store = new FakeSeerrApiKeyStore();
+        MediaBarPlugin plugin = CriarPlugin(paths, serializer, manager, store);
+
+        Check("migracao move a chave do xml para o store",
+            store.Key == "chave-antiga",
+            store.Key ?? "null");
+        Check("migracao limpa a chave do xml principal e do backup",
+            !File.ReadAllText(xml).Contains("chave-antiga", StringComparison.Ordinal) &&
+            !File.ReadAllText(xml + ".bak").Contains("chave-antiga", StringComparison.Ordinal),
+            File.ReadAllText(xml).Contains("chave-antiga", StringComparison.Ordinal)
+                ? "principal com chave"
+                : "backup com chave");
+        Check("migracao limpa a chave em memoria",
+            plugin.Configuration.TrendingApiKey.Length == 0,
+            plugin.Configuration.TrendingApiKey);
+
+        MediaBarPlugin plugin2 = CriarPlugin(paths, serializer, manager, store);
+        Check("migracao idempotente mantem a chave do store",
+            store.Key == "chave-antiga" &&
+            plugin2.Configuration.TrendingApiKey.Length == 0,
+            store.Key ?? "null");
+
+        (IApplicationPaths pathsPresente, FakeApplicationPaths statePresente) =
+            CriarPaths(Path.Combine(pasta, "presente"));
+        string xmlPresente = Path.Combine(
+            statePresente.PluginConfigurationsPath!,
+            "Jellyfin.Plugin.MediaBarPlus.xml");
+        File.WriteAllText(xmlPresente, XmlComChave("http://seerr:5055", "chave-antiga"));
+        var storePresente = new FakeSeerrApiKeyStore("chave-nova");
+        _ = CriarPlugin(
+            pathsPresente,
+            serializer,
+            manager,
+            storePresente);
+        Check("migracao com store cheio mantem a chave salva",
+            storePresente.Key == "chave-nova" &&
+            !File.ReadAllText(xmlPresente).Contains("chave-antiga", StringComparison.Ordinal),
+            storePresente.Key ?? "null");
+
+        (IApplicationPaths pathsIlegivel, FakeApplicationPaths stateIlegivel) =
+            CriarPaths(Path.Combine(pasta, "ilegivel"));
+        string xmlIlegivel = Path.Combine(
+            stateIlegivel.PluginConfigurationsPath!,
+            "Jellyfin.Plugin.MediaBarPlus.xml");
+        File.WriteAllText(xmlIlegivel, XmlComChave("http://seerr:5055", "chave-antiga"));
+        var storeIlegivel = new FakeSeerrApiKeyStore { Unreadable = true };
+        MediaBarPlugin pluginIlegivel = CriarPlugin(
+            pathsIlegivel,
+            serializer,
+            manager,
+            storeIlegivel);
+        Check("migracao nao sobrescreve store ilegivel",
+            File.ReadAllText(xmlIlegivel).Contains("chave-antiga", StringComparison.Ordinal) &&
+            pluginIlegivel.Configuration.TrendingApiKey.Length == 0,
+            pluginIlegivel.Configuration.TrendingApiKey);
+
+        (IApplicationPaths pathsFalha, FakeApplicationPaths stateFalha) =
+            CriarPaths(Path.Combine(pasta, "falha"));
+        string xmlFalha = Path.Combine(
+            stateFalha.PluginConfigurationsPath!,
+            "Jellyfin.Plugin.MediaBarPlus.xml");
+        File.WriteAllText(xmlFalha, XmlComChave("http://seerr:5055", "chave-antiga"));
+        var storeFalha = new FakeSeerrApiKeyStore { FailSet = true };
+        MediaBarPlugin pluginFalha = CriarPlugin(
+            pathsFalha,
+            serializer,
+            manager,
+            storeFalha);
+        Check("migracao com falha de escrita mantem a chave no xml",
+            File.ReadAllText(xmlFalha).Contains("chave-antiga", StringComparison.Ordinal) &&
+            pluginFalha.Configuration.TrendingApiKey.Length == 0,
+            pluginFalha.Configuration.TrendingApiKey);
+
+        Check("save com migracao pendente falha sem apagar a chave",
+            Lancou<InvalidOperationException>(() => pluginFalha.UpdateConfiguration(
+                new PluginConfiguration { TrendingUrl = "http://novo:5055" })) &&
+            File.ReadAllText(xmlFalha).Contains("chave-antiga", StringComparison.Ordinal) &&
+            File.ReadAllText(xmlFalha).Contains("http://seerr:5055", StringComparison.Ordinal),
+            File.ReadAllText(xmlFalha).Contains("chave-antiga", StringComparison.Ordinal)
+                ? "chave mantida"
+                : "chave apagada");
+    }
+    finally
+    {
+        Directory.Delete(pasta, true);
+    }
+}
+
+{
+    string pasta = CriarPastaDeTeste("mediabar-segredo-corrompido");
+    try
+    {
+        (IApplicationPaths paths, FakeApplicationPaths state) = CriarPaths(pasta);
+        string xml = Path.Combine(
+            state.PluginConfigurationsPath!,
+            "Jellyfin.Plugin.MediaBarPlus.xml");
+        File.WriteAllText(xml, "<?xml version=\"1.0\"?>");
+        File.WriteAllText(xml + ".bak", XmlComChave("http://backup:5055", "chave-antiga"));
+
+        (IXmlSerializer serializer, _) = CriarXmlSerializer(null);
+        IPluginManager manager = DispatchProxy.Create<IPluginManager, FakePluginManager>();
+        var store = new FakeSeerrApiKeyStore();
+        _ = CriarPlugin(paths, serializer, manager, store);
+
+        Check("xml corrompido usa o backup e migra a chave",
+            store.Key == "chave-antiga" &&
+            File.ReadAllText(xml).Contains("<PluginConfiguration", StringComparison.Ordinal) &&
+            !File.ReadAllText(xml).Contains("chave-antiga", StringComparison.Ordinal) &&
+            !File.ReadAllText(xml + ".bak").Contains("chave-antiga", StringComparison.Ordinal),
+            store.Key ?? "null");
+
+        (IApplicationPaths pathsDois, FakeApplicationPaths stateDois) =
+            CriarPaths(Path.Combine(pasta, "dois"));
+        string xmlDois = Path.Combine(
+            stateDois.PluginConfigurationsPath!,
+            "Jellyfin.Plugin.MediaBarPlus.xml");
+        File.WriteAllText(xmlDois, "<?xml version=\"1.0\"?>");
+        File.WriteAllText(xmlDois + ".bak", "<?xml version=\"1.0\"?>");
+        _ = CriarPlugin(pathsDois, serializer, manager, new FakeSeerrApiKeyStore());
+
+        Check("xml principal e backup corrompidos nao sao sobrescritos",
+            File.ReadAllText(xmlDois) == "<?xml version=\"1.0\"?>" &&
+            File.ReadAllText(xmlDois + ".bak") == "<?xml version=\"1.0\"?>",
+            "arquivos alterados");
+    }
+    finally
+    {
+        Directory.Delete(pasta, true);
+    }
+}
+
+{
+    string pasta = CriarPastaDeTeste("mediabar-segredo-save-corrompido");
+    try
+    {
+        (IXmlSerializer serializer, _) = CriarXmlSerializer(null);
+        IPluginManager manager = DispatchProxy.Create<IPluginManager, FakePluginManager>();
+
+        (IApplicationPaths paths, FakeApplicationPaths state) =
+            CriarPaths(Path.Combine(pasta, "bom"));
+        var store = new FakeSeerrApiKeyStore();
+        MediaBarPlugin plugin = CriarPlugin(paths, serializer, manager, store);
+        string xml = Path.Combine(
+            state.PluginConfigurationsPath!,
+            "Jellyfin.Plugin.MediaBarPlus.xml");
+        File.WriteAllText(xml, "<?xml version=\"1.0\"?>");
+        File.WriteAllText(xml + ".bak", XmlComChave("http://backup:5055", "chave-antiga"));
+
+        plugin.UpdateConfiguration(new PluginConfiguration { TrendingUrl = "http://novo:5055" });
+
+        Check("save com principal corrompido usa o backup como fonte",
+            store.Key == "chave-antiga" &&
+            File.ReadAllText(xml).Contains("http://novo:5055", StringComparison.Ordinal) &&
+            !File.ReadAllText(xml).Contains("chave-antiga", StringComparison.Ordinal) &&
+            !File.ReadAllText(xml + ".bak").Contains("chave-antiga", StringComparison.Ordinal),
+            store.Key ?? "null");
+
+        (IApplicationPaths pathsFalha, FakeApplicationPaths stateFalha) =
+            CriarPaths(Path.Combine(pasta, "falha"));
+        var storeFalha = new FakeSeerrApiKeyStore { FailSet = true };
+        MediaBarPlugin pluginFalha = CriarPlugin(pathsFalha, serializer, manager, storeFalha);
+        string xmlFalha = Path.Combine(
+            stateFalha.PluginConfigurationsPath!,
+            "Jellyfin.Plugin.MediaBarPlus.xml");
+        File.WriteAllText(xmlFalha, "<?xml version=\"1.0\"?>");
+        File.WriteAllText(xmlFalha + ".bak", XmlComChave("http://backup:5055", "chave-antiga"));
+
+        Check("save com principal corrompido e setkey falhando nao grava",
+            Lancou<InvalidOperationException>(() => pluginFalha.UpdateConfiguration(
+                new PluginConfiguration { TrendingUrl = "http://novo:5055" })) &&
+            File.ReadAllText(xmlFalha) == "<?xml version=\"1.0\"?>" &&
+            File.ReadAllText(xmlFalha + ".bak").Contains("chave-antiga", StringComparison.Ordinal),
+            "arquivos alterados");
+    }
+    finally
+    {
+        Directory.Delete(pasta, true);
+    }
+}
+
+{
+    string pasta = CriarPastaDeTeste("mediabar-segredo-save");
+    try
+    {
+        (IApplicationPaths paths, FakeApplicationPaths state) = CriarPaths(pasta);
+        string xml = Path.Combine(
+            state.PluginConfigurationsPath!,
+            "Jellyfin.Plugin.MediaBarPlus.xml");
+        File.WriteAllText(xml, XmlComChave("http://seerr:5055", "chave-legada"));
+
+        (IXmlSerializer serializer, _) = CriarXmlSerializer(null);
+        IPluginManager manager = DispatchProxy.Create<IPluginManager, FakePluginManager>();
+        var store = new FakeSeerrApiKeyStore("chave-salva");
+        MediaBarPlugin plugin = CriarPlugin(paths, serializer, manager, store);
+
+        plugin.UpdateConfiguration(new PluginConfiguration
+        {
+            TrendingUrl = "http://sentinela:5055",
+            TrendingApiKey = "chave-do-corpo",
+        });
+
+        Check("UpdateConfiguration descarta a chave do corpo",
+            !File.ReadAllText(xml).Contains("chave-do-corpo", StringComparison.Ordinal) &&
+            !File.ReadAllText(xml).Contains("chave-legada", StringComparison.Ordinal) &&
+            !File.ReadAllText(xml).Contains("chave-salva", StringComparison.Ordinal),
+            File.ReadAllText(xml));
+        Check("UpdateConfiguration guarda o clone sem a chave",
+            MediaBarPlugin.GetConfiguration().TrendingUrl == "http://sentinela:5055" &&
+            MediaBarPlugin.GetConfiguration().TrendingApiKey.Length == 0,
+            MediaBarPlugin.GetConfiguration().TrendingApiKey);
+        Check("UpdateConfiguration nao mexe no arquivo do segredo",
+            store.Key == "chave-salva",
+            store.Key ?? "null");
+
+        var original = new PluginConfiguration { TrendingApiKey = "chave-original" };
+        PluginConfiguration clone = original.WithoutSecrets();
+        Check("WithoutSecrets nao muta o original e zera o clone",
+            original.TrendingApiKey == "chave-original" &&
+            clone.TrendingApiKey.Length == 0 &&
+            !ReferenceEquals(original, clone),
+            clone.TrendingApiKey);
+    }
+    finally
+    {
+        Directory.Delete(pasta, true);
+    }
+}
+
+{
+    string pasta = CriarPastaDeTeste("mediabar-segredo-copia");
+    try
+    {
+        (IXmlSerializer serializer, _) = CriarXmlSerializer(null);
+        IPluginManager manager = DispatchProxy.Create<IPluginManager, FakePluginManager>();
+
+        (IApplicationPaths pathsAusente, FakeApplicationPaths stateAusente) =
+            CriarPaths(Path.Combine(pasta, "ausente"));
+        var storeAusente = new FakeSeerrApiKeyStore();
+        _ = CriarPlugin(pathsAusente, serializer, manager, storeAusente);
+        string xmlAusente = Path.Combine(
+            stateAusente.PluginConfigurationsPath!,
+            "Jellyfin.Plugin.MediaBarPlus.xml");
+        File.WriteAllText(xmlAusente, XmlComChave("http://seerr:5055", "chave-copia"));
+        File.WriteAllText(xmlAusente + ".bak", XmlComChave("http://backup:5055", "chave-copia"));
+        MediaBarPlugin.RemoveOlderVersions(manager, NullLogger<MediaBarPlugin>.Instance);
+
+        Check("copia do backup migra e sanitiza principal e backup",
+            storeAusente.Key == "chave-copia" &&
+            !File.ReadAllText(xmlAusente).Contains("chave-copia", StringComparison.Ordinal) &&
+            !File.ReadAllText(xmlAusente + ".bak").Contains("chave-copia", StringComparison.Ordinal),
+            storeAusente.Key ?? "null");
+
+        (IApplicationPaths pathsPresente, FakeApplicationPaths statePresente) =
+            CriarPaths(Path.Combine(pasta, "presente"));
+        var storePresente = new FakeSeerrApiKeyStore("chave-nova");
+        _ = CriarPlugin(pathsPresente, serializer, manager, storePresente);
+        string xmlPresente = Path.Combine(
+            statePresente.PluginConfigurationsPath!,
+            "Jellyfin.Plugin.MediaBarPlus.xml");
+        File.WriteAllText(xmlPresente, XmlComChave("http://seerr:5055", "chave-copia"));
+        File.WriteAllText(xmlPresente + ".bak", XmlComChave("http://backup:5055", "chave-copia"));
+        MediaBarPlugin.RemoveOlderVersions(manager, NullLogger<MediaBarPlugin>.Instance);
+
+        Check("copia do backup com store cheio sanitiza os dois xmls",
+            storePresente.Key == "chave-nova" &&
+            !File.ReadAllText(xmlPresente).Contains("chave-copia", StringComparison.Ordinal) &&
+            !File.ReadAllText(xmlPresente + ".bak").Contains("chave-copia", StringComparison.Ordinal),
+            storePresente.Key ?? "null");
+
+        (IApplicationPaths pathsIlegivel, FakeApplicationPaths stateIlegivel) =
+            CriarPaths(Path.Combine(pasta, "ilegivel"));
+        var storeIlegivel = new FakeSeerrApiKeyStore { Unreadable = true };
+        _ = CriarPlugin(pathsIlegivel, serializer, manager, storeIlegivel);
+        string xmlIlegivel = Path.Combine(
+            stateIlegivel.PluginConfigurationsPath!,
+            "Jellyfin.Plugin.MediaBarPlus.xml");
+        File.WriteAllText(xmlIlegivel, XmlComChave("http://seerr:5055", "chave-copia"));
+        File.WriteAllText(xmlIlegivel + ".bak", XmlComChave("http://backup:5055", "chave-copia"));
+        MediaBarPlugin.RemoveOlderVersions(manager, NullLogger<MediaBarPlugin>.Instance);
+
+        Check("copia do backup com store ilegivel nao copia",
+            File.ReadAllText(xmlIlegivel).Contains("chave-copia", StringComparison.Ordinal) &&
+            File.ReadAllText(xmlIlegivel + ".bak").Contains("chave-copia", StringComparison.Ordinal),
+            "arquivos alterados");
+
+        (IApplicationPaths pathsNulo, FakeApplicationPaths stateNulo) =
+            CriarPaths(Path.Combine(pasta, "nulo"));
+        _ = CriarPlugin(pathsNulo, serializer, manager);
+        string xmlNulo = Path.Combine(
+            stateNulo.PluginConfigurationsPath!,
+            "Jellyfin.Plugin.MediaBarPlus.xml");
+        File.WriteAllText(xmlNulo, XmlComChave("http://seerr:5055", "chave-copia"));
+        File.WriteAllText(xmlNulo + ".bak", XmlComChave("http://backup:5055", "chave-copia"));
+        MediaBarPlugin.RemoveOlderVersions(manager, NullLogger<MediaBarPlugin>.Instance);
+
+        Check("copia do backup sem store nao apaga a chave",
+            File.ReadAllText(xmlNulo).Contains("chave-copia", StringComparison.Ordinal) &&
+            File.ReadAllText(xmlNulo + ".bak").Contains("chave-copia", StringComparison.Ordinal),
+            "arquivos alterados");
+    }
+    finally
+    {
+        Directory.Delete(pasta, true);
+    }
+}
+
+// --- Rotas de segredo (somente admin) ---
+
+{
+    MethodInfo getSecrets = typeof(MediaBarController).GetMethod("GetSecrets")!;
+    MethodInfo setSecrets = typeof(MediaBarController).GetMethod("SetSecrets")!;
+
+    AuthorizeAttribute? getAuthorize = getSecrets.GetCustomAttribute<AuthorizeAttribute>();
+    AuthorizeAttribute? setAuthorize = setSecrets.GetCustomAttribute<AuthorizeAttribute>();
+    Check("GetSecrets exige elevacao",
+        getAuthorize?.Policy == Policies.RequiresElevation,
+        getAuthorize?.Policy ?? "sem policy");
+    Check("SetSecrets exige elevacao",
+        setAuthorize?.Policy == Policies.RequiresElevation,
+        setAuthorize?.Policy ?? "sem policy");
+    Check("GetSecrets tem a rota certa",
+        getSecrets.GetCustomAttribute<HttpGetAttribute>()?.Template == "Secrets",
+        getSecrets.GetCustomAttribute<HttpGetAttribute>()?.Template ?? "sem rota");
+    Check("SetSecrets tem a rota certa",
+        setSecrets.GetCustomAttribute<HttpPostAttribute>()?.Template == "Secrets",
+        setSecrets.GetCustomAttribute<HttpPostAttribute>()?.Template ?? "sem rota");
+
+    var comChave = new FakeSeerrApiKeyStore("chave-de-teste");
+    MediaBarController controller = CriarController(comChave);
+    (int? Status, SeerrSecretsResponse? Body) get = LerResposta(controller.GetSecrets());
+    Check("GET Secrets com chave devolve true",
+        get.Status == StatusCodes.Status200OK && get.Body?.HasSeerrApiKey == true,
+        $"{get.Status} / {get.Body?.HasSeerrApiKey}");
+    Check("GET Secrets responde no-store",
+        controller.Response.Headers.CacheControl.ToString()
+            .Contains("no-store", StringComparison.OrdinalIgnoreCase),
+        controller.Response.Headers.CacheControl.ToString());
+    string getJson = JsonSerializer.Serialize(get.Body);
+    Check("GET Secrets so devolve o booleano",
+        getJson == "{\"hasSeerrApiKey\":true}",
+        getJson);
+
+    (int? Status, SeerrSecretsResponse? Body) getVazio =
+        LerResposta(CriarController(new FakeSeerrApiKeyStore()).GetSecrets());
+    Check("GET Secrets sem chave devolve false",
+        getVazio.Status == StatusCodes.Status200OK && getVazio.Body?.HasSeerrApiKey == false,
+        $"{getVazio.Status} / {getVazio.Body?.HasSeerrApiKey}");
+
+    (int? Status, SeerrSecretsResponse? Body) getIlegivel =
+        LerResposta(CriarController(new FakeSeerrApiKeyStore { Unreadable = true }).GetSecrets());
+    Check("GET Secrets com store ilegivel devolve false",
+        getIlegivel.Status == StatusCodes.Status200OK && getIlegivel.Body?.HasSeerrApiKey == false,
+        $"{getIlegivel.Status} / {getIlegivel.Body?.HasSeerrApiKey}");
+
+    (int? Status, SeerrSecretsResponse? Body) getSemStore =
+        LerResposta(CriarController(null).GetSecrets());
+    (int? Status, SeerrSecretsResponse? Body) postSemStore =
+        LerResposta(CriarController(null).SetSecrets(
+            new SeerrSecretsRequest { SeerrApiKey = "chave" }));
+    Check("rotas de segredo sem store devolvem 503",
+        getSemStore.Status == StatusCodes.Status503ServiceUnavailable &&
+        postSemStore.Status == StatusCodes.Status503ServiceUnavailable,
+        $"{getSemStore.Status} / {postSemStore.Status}");
+}
+
+{
+    string pasta = CriarPastaDeTeste("mediabar-segredo-rotas-post");
+    try
+    {
+        (IApplicationPaths paths, FakeApplicationPaths state) = CriarPaths(pasta);
+        string xml = Path.Combine(
+            state.PluginConfigurationsPath!,
+            "Jellyfin.Plugin.MediaBarPlus.xml");
+        (IXmlSerializer serializer, _) = CriarXmlSerializer(null);
+        IPluginManager manager = DispatchProxy.Create<IPluginManager, FakePluginManager>();
+        var store = new FakeSeerrApiKeyStore();
+        MediaBarPlugin plugin = CriarPlugin(paths, serializer, manager, store);
+        File.WriteAllText(xml, XmlComChave("http://seerr:5055", "chave-legada"));
+        File.WriteAllText(xml + ".bak", XmlComChave("http://backup:5055", "chave-legada"));
+
+        MediaBarController controller = CriarController(store);
+        (int? Status, SeerrSecretsResponse? Body) post = LerResposta(
+            controller.SetSecrets(new SeerrSecretsRequest { SeerrApiKey = "chave-nova" }));
+        Check("POST Secrets grava a chave nova",
+            post.Status == StatusCodes.Status200OK &&
+            post.Body?.HasSeerrApiKey == true &&
+            store.Key == "chave-nova",
+            $"{post.Status} / {store.Key}");
+        Check("POST Secrets sanitiza o xml legado",
+            !File.ReadAllText(xml).Contains("chave-legada", StringComparison.Ordinal) &&
+            !File.ReadAllText(xml + ".bak").Contains("chave-legada", StringComparison.Ordinal),
+            "xml com chave legada");
+        Check("POST Secrets responde no-store",
+            controller.Response.Headers.CacheControl.ToString()
+                .Contains("no-store", StringComparison.OrdinalIgnoreCase),
+            controller.Response.Headers.CacheControl.ToString());
+
+        MediaBarController controllerBranco = CriarController(store);
+        (int? Status, SeerrSecretsResponse? Body) branco = LerResposta(
+            controllerBranco.SetSecrets(new SeerrSecretsRequest { SeerrApiKey = "   " }));
+        Check("POST Secrets em branco mantem a chave",
+            branco.Status == StatusCodes.Status200OK &&
+            branco.Body?.HasSeerrApiKey == true &&
+            store.Key == "chave-nova",
+            $"{branco.Status} / {store.Key}");
+
+        MediaBarController controller512 = CriarController(store);
+        string chave512 = new string('a', SeerrApiKeyStore.MaxKeyLength);
+        (int? Status, SeerrSecretsResponse? Body) exato = LerResposta(
+            controller512.SetSecrets(new SeerrSecretsRequest { SeerrApiKey = chave512 }));
+        Check("POST Secrets aceita 512 caracteres",
+            exato.Status == StatusCodes.Status200OK && store.Key == chave512,
+            exato.Status?.ToString() ?? "sem status");
+
+        MediaBarController controller513 = CriarController(store);
+        (int? Status, SeerrSecretsResponse? Body) longo = LerResposta(
+            controller513.SetSecrets(
+                new SeerrSecretsRequest { SeerrApiKey = chave512 + "a" }));
+        Check("POST Secrets recusa 513 caracteres",
+            longo.Status == StatusCodes.Status400BadRequest &&
+            store.Key == chave512,
+            longo.Status?.ToString() ?? "sem status");
+
+        MediaBarController controllerControle = CriarController(store);
+        (int? Status, SeerrSecretsResponse? Body) controle = LerResposta(
+            controllerControle.SetSecrets(
+                new SeerrSecretsRequest { SeerrApiKey = "chave\ncom-controle" }));
+        Check("POST Secrets recusa caractere de controle",
+            controle.Status == StatusCodes.Status400BadRequest &&
+            store.Key == chave512,
+            controle.Status?.ToString() ?? "sem status");
+
+        MediaBarController controllerNulo = CriarController(store);
+        (int? Status, SeerrSecretsResponse? Body) nulo =
+            LerResposta(controllerNulo.SetSecrets(null));
+        Check("POST Secrets sem corpo devolve 400",
+            nulo.Status == StatusCodes.Status400BadRequest &&
+            store.Key == chave512,
+            nulo.Status?.ToString() ?? "sem status");
+
+        var storeIo = new FakeSeerrApiKeyStore("antiga") { FailSet = true };
+        MediaBarController controllerIo = CriarController(storeIo);
+        (int? Status, SeerrSecretsResponse? Body) io = LerResposta(
+            controllerIo.SetSecrets(new SeerrSecretsRequest { SeerrApiKey = "nova" }));
+        Check("POST Secrets com falha de io devolve 500",
+            io.Status == StatusCodes.Status500InternalServerError &&
+            storeIo.Key == "antiga",
+            io.Status?.ToString() ?? "sem status");
+
+        File.WriteAllText(xml, XmlComChave("http://seerr:5055", "chave-legada"));
+        File.WriteAllText(xml + ".bak", XmlComChave("http://backup:5055", "chave-legada"));
+        MediaBarController controllerClear = CriarController(store);
+        (int? Status, SeerrSecretsResponse? Body) clear = LerResposta(
+            controllerClear.SetSecrets(new SeerrSecretsRequest { ClearSeerrApiKey = true }));
+        Check("clear Secrets apaga a chave e limpa o xml",
+            clear.Status == StatusCodes.Status200OK &&
+            clear.Body?.HasSeerrApiKey == false &&
+            store.Key is null &&
+            !File.ReadAllText(xml).Contains("chave-legada", StringComparison.Ordinal) &&
+            !File.ReadAllText(xml + ".bak").Contains("chave-legada", StringComparison.Ordinal),
+            $"{clear.Status} / {store.Key ?? "null"}");
+
+        var storeAmbiguo = new FakeSeerrApiKeyStore("antiga");
+        MediaBarController controllerAmbiguo = CriarController(storeAmbiguo);
+        (int? Status, SeerrSecretsResponse? Body) ambiguo = LerResposta(
+            controllerAmbiguo.SetSecrets(new SeerrSecretsRequest
+            {
+                ClearSeerrApiKey = true,
+                SeerrApiKey = "outra",
+            }));
+        Check("clear Secrets com chave real devolve 400",
+            ambiguo.Status == StatusCodes.Status400BadRequest &&
+            storeAmbiguo.Key == "antiga",
+            ambiguo.Status?.ToString() ?? "sem status");
+    }
+    finally
+    {
+        Directory.Delete(pasta, true);
+    }
+}
+
+{
+    string pasta = CriarPastaDeTeste("mediabar-segredo-rotas-falhas");
+    try
+    {
+        (IApplicationPaths paths, FakeApplicationPaths state) = CriarPaths(pasta);
+        string xml = Path.Combine(
+            state.PluginConfigurationsPath!,
+            "Jellyfin.Plugin.MediaBarPlus.xml");
+        (IXmlSerializer serializer, _) = CriarXmlSerializer(null);
+        IPluginManager manager = DispatchProxy.Create<IPluginManager, FakePluginManager>();
+
+        var storeLimpo = new FakeSeerrApiKeyStore("chave");
+        _ = CriarPlugin(paths, serializer, manager, storeLimpo);
+        File.WriteAllText(xml, "<?xml version=\"1.0\"?>");
+        File.WriteAllText(xml + ".bak", "<?xml version=\"1.0\"?>");
+        MediaBarController controllerCorrompido = CriarController(storeLimpo);
+        (int? Status, SeerrSecretsResponse? Body) corrompido = LerResposta(
+            controllerCorrompido.SetSecrets(new SeerrSecretsRequest { ClearSeerrApiKey = true }));
+        Check("clear Secrets com xml corrompido devolve 500 e mantem a chave",
+            corrompido.Status == StatusCodes.Status500InternalServerError &&
+            storeLimpo.Key == "chave" &&
+            File.ReadAllText(xml) == "<?xml version=\"1.0\"?>",
+            $"{corrompido.Status} / {storeLimpo.Key ?? "null"}");
+
+        File.WriteAllText(xml, XmlComChave("http://seerr:5055", "chave-legada"));
+        File.WriteAllText(xml + ".bak", XmlComChave("http://backup:5055", "chave-legada"));
+        var storeFalhaClear = new FakeSeerrApiKeyStore("chave") { FailClear = true };
+        MediaBarController controllerFalhaClear = CriarController(storeFalhaClear);
+        (int? Status, SeerrSecretsResponse? Body) falhaClear = LerResposta(
+            controllerFalhaClear.SetSecrets(new SeerrSecretsRequest { ClearSeerrApiKey = true }));
+        Check("clear Secrets com falha ao apagar devolve 500 e limpa o xml",
+            falhaClear.Status == StatusCodes.Status500InternalServerError &&
+            storeFalhaClear.Key == "chave" &&
+            !File.ReadAllText(xml).Contains("chave-legada", StringComparison.Ordinal) &&
+            !File.ReadAllText(xml + ".bak").Contains("chave-legada", StringComparison.Ordinal),
+            $"{falhaClear.Status} / {storeFalhaClear.Key ?? "null"}");
+
+        var storeNovo = new FakeSeerrApiKeyStore();
+        _ = CriarPlugin(paths, serializer, manager, storeNovo);
+        File.WriteAllText(xml, "<?xml version=\"1.0\"?>");
+        MediaBarController controllerNovo = CriarController(storeNovo);
+        (int? Status, SeerrSecretsResponse? Body) novoCorrompido = LerResposta(
+            controllerNovo.SetSecrets(new SeerrSecretsRequest { SeerrApiKey = "chave-nova" }));
+        Check("POST Secrets com xml corrompido avisa e mantem a chave nova",
+            novoCorrompido.Status == StatusCodes.Status500InternalServerError &&
+            storeNovo.Key == "chave-nova" &&
+            File.ReadAllText(xml) == "<?xml version=\"1.0\"?>",
+            $"{novoCorrompido.Status} / {storeNovo.Key ?? "null"}");
+    }
+    finally
+    {
+        Directory.Delete(pasta, true);
+    }
+}
+
 Console.WriteLine(failures == 0 ? "TODOS OS TESTES PASSARAM" : $"{failures} FALHARAM");
 return failures == 0 ? 0 : 1;
 
@@ -1688,6 +2489,53 @@ static int Count(string text, string needle)
     return count;
 }
 
+static bool Lancou<T>(Action action)
+    where T : Exception
+{
+    try
+    {
+        action();
+        return false;
+    }
+    catch (T)
+    {
+        return true;
+    }
+    catch
+    {
+        return false;
+    }
+}
+
+static MediaBarController CriarController(ISeerrApiKeyStore? secrets)
+{
+    return new MediaBarController(null, null, null, secrets)
+    {
+        ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
+    };
+}
+
+static (int? Status, SeerrSecretsResponse? Body) LerResposta(
+    ActionResult<SeerrSecretsResponse> result)
+{
+    if (result.Result is OkObjectResult ok && ok.Value is SeerrSecretsResponse body)
+    {
+        return (StatusCodes.Status200OK, body);
+    }
+
+    if (result.Result is ObjectResult objectResult)
+    {
+        return (objectResult.StatusCode, objectResult.Value as SeerrSecretsResponse);
+    }
+
+    if (result.Result is StatusCodeResult status)
+    {
+        return (status.StatusCode, null);
+    }
+
+    return (null, null);
+}
+
 // --- Atualizacao 3.1.0.0 -> 3.1.1.0 ---
 
 static string CriarPastaDeTeste(string nome)
@@ -1703,10 +2551,13 @@ static (IApplicationPaths Paths, FakeApplicationPaths State) CriarPaths(string p
     var state = (FakeApplicationPaths)(object)paths;
     string plugins = Path.Combine(pasta, "plugins");
     string config = Path.Combine(pasta, "config");
+    string data = Path.Combine(pasta, "data");
     state.PluginsPath = plugins;
     state.PluginConfigurationsPath = config;
+    state.DataPath = data;
     Directory.CreateDirectory(plugins);
     Directory.CreateDirectory(config);
+    Directory.CreateDirectory(data);
     return (paths, state);
 }
 
@@ -1721,10 +2572,22 @@ static (IXmlSerializer Serializer, FakeXmlSerializer State) CriarXmlSerializer(o
 static MediaBarPlugin CriarPlugin(
     IApplicationPaths paths,
     IXmlSerializer serializer,
-    IPluginManager manager)
+    IPluginManager manager,
+    ISeerrApiKeyStore? secrets = null,
+    ILogger<MediaBarPlugin>? logger = null)
 {
     var services = new ServiceCollection();
     services.AddSingleton(manager);
+    if (secrets is not null)
+    {
+        services.AddSingleton(secrets);
+    }
+
+    if (logger is not null)
+    {
+        services.AddSingleton(logger);
+    }
+
     return new MediaBarPlugin(paths, serializer, services.BuildServiceProvider());
 }
 
@@ -1736,6 +2599,19 @@ static string XmlDeConfiguracao(string trendingUrl, MediaBarState enabled = Medi
           <Enabled>{enabled}</Enabled>
           <TrendingUrl>{trendingUrl}</TrendingUrl>
           <TrendingEnabled>true</TrendingEnabled>
+        </PluginConfiguration>
+        """;
+}
+
+static string XmlComChave(string trendingUrl, string chave)
+{
+    return $"""
+        <?xml version="1.0" encoding="utf-8"?>
+        <PluginConfiguration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+          <Enabled>Enabled</Enabled>
+          <TrendingUrl>{trendingUrl}</TrendingUrl>
+          <TrendingEnabled>true</TrendingEnabled>
+          <TrendingApiKey>{chave}</TrendingApiKey>
         </PluginConfiguration>
         """;
 }
@@ -1936,6 +2812,98 @@ sealed class FakeSeerrClient : ISeerrClient
     {
         Calls++;
         return Task.FromResult(Result);
+    }
+}
+
+sealed class FakeSeerrApiKeyStore : ISeerrApiKeyStore
+{
+    public FakeSeerrApiKeyStore(string? key = null)
+    {
+        Key = key;
+    }
+
+    public string? Key { get; set; }
+
+    public bool Unreadable { get; set; }
+
+    public bool FailSet { get; set; }
+
+    public bool FailClear { get; set; }
+
+    public int SetCalls { get; private set; }
+
+    public SeerrApiKeySnapshot Read()
+    {
+        if (Unreadable)
+        {
+            return new SeerrApiKeySnapshot(SeerrApiKeyStatus.Unreadable, null);
+        }
+
+        return string.IsNullOrWhiteSpace(Key)
+            ? new SeerrApiKeySnapshot(SeerrApiKeyStatus.Absent, null)
+            : new SeerrApiKeySnapshot(SeerrApiKeyStatus.Present, Key);
+    }
+
+    public void SetKey(string key)
+    {
+        SetCalls++;
+        if (FailSet)
+        {
+            throw new IOException("falha de teste");
+        }
+
+        if (key.Any(char.IsControl) || key.Trim().Length > SeerrApiKeyStore.MaxKeyLength)
+        {
+            throw new ArgumentException("invalid key", nameof(key));
+        }
+
+        Key = key.Trim();
+    }
+
+    public void Clear()
+    {
+        if (FailClear)
+        {
+            throw new IOException("falha de teste");
+        }
+
+        Key = null;
+    }
+}
+
+sealed class RecordingLogger<T> : ILogger<T>
+{
+    public List<string> Messages { get; } = new List<string>();
+
+    public IDisposable BeginScope<TState>(TState state)
+        where TState : notnull
+    {
+        return NullScope.Instance;
+    }
+
+    public bool IsEnabled(LogLevel logLevel) => true;
+
+    public void Log<TState>(
+        LogLevel logLevel,
+        EventId eventId,
+        TState state,
+        Exception? exception,
+        Func<TState, Exception?, string> formatter)
+    {
+        Messages.Add(formatter(state, exception));
+        if (exception is not null)
+        {
+            Messages.Add(exception.ToString());
+        }
+    }
+
+    private sealed class NullScope : IDisposable
+    {
+        public static readonly NullScope Instance = new NullScope();
+
+        public void Dispose()
+        {
+        }
     }
 }
 

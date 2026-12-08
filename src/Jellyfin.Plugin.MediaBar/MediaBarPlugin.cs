@@ -2,12 +2,14 @@ using System.Text;
 using System.Xml;
 using System.Xml.Serialization;
 using Jellyfin.Plugin.MediaBarPlus.Configuration;
+using Jellyfin.Plugin.MediaBarPlus.Services;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Plugins;
 using MediaBrowser.Model.Plugins;
 using MediaBrowser.Model.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Jellyfin.Plugin.MediaBarPlus
 {
@@ -28,6 +30,12 @@ namespace Jellyfin.Plugin.MediaBarPlus
 
         public IServiceProvider ServiceProvider { get; }
 
+        private readonly ISeerrApiKeyStore? _secrets;
+
+        private readonly ILogger<MediaBarPlugin> _logger;
+
+        private bool _loadedFromBackup;
+
         public MediaBarPlugin(IApplicationPaths applicationPaths, IXmlSerializer xmlSerializer, IServiceProvider serviceProvider) : base(applicationPaths, xmlSerializer)
         {
             // Carrega a configuração com um serializador próprio. O MyXmlSerializer do Jellyfin
@@ -37,6 +45,203 @@ namespace Jellyfin.Plugin.MediaBarPlus
             Configuration = LoadConfigurationFromFile();
             Instance = this;
             ServiceProvider = serviceProvider;
+            _secrets = serviceProvider.GetService<ISeerrApiKeyStore>();
+            _logger = serviceProvider.GetService<ILogger<MediaBarPlugin>>()
+                ?? NullLogger<MediaBarPlugin>.Instance;
+            MigrateSecrets();
+        }
+
+        public bool DiscardLegacySeerrApiKey()
+        {
+            lock (ConfigurationSaveLock)
+            {
+                try
+                {
+                    Configuration.TrendingApiKey = string.Empty;
+
+                    foreach (string path in new[] { ConfigurationFilePath, ConfigurationFilePath + ".bak" })
+                    {
+                        if (!File.Exists(path))
+                        {
+                            continue;
+                        }
+
+                        if (!TryLoadConfiguration(path, out PluginConfiguration loaded))
+                        {
+                            _logger.LogWarning(
+                                "Media Bar Plus: could not read the configuration file to remove the Seerr API key.");
+                            return false;
+                        }
+
+                        if (string.IsNullOrEmpty(loaded.TrendingApiKey))
+                        {
+                            continue;
+                        }
+
+                        loaded.TrendingApiKey = string.Empty;
+                        WriteConfigurationFile(path, loaded);
+                    }
+
+                    return true;
+                }
+                catch (IOException)
+                {
+                    _logger.LogWarning(
+                        "Media Bar Plus: could not remove the Seerr API key from the configuration files.");
+                    return false;
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    _logger.LogWarning(
+                        "Media Bar Plus: could not remove the Seerr API key from the configuration files.");
+                    return false;
+                }
+            }
+        }
+
+        private void MigrateSecrets()
+        {
+            try
+            {
+                string legacy = Configuration.TrendingApiKey?.Trim() ?? string.Empty;
+                Configuration.TrendingApiKey = string.Empty;
+
+                if (_secrets is null)
+                {
+                    return;
+                }
+
+                SeerrApiKeySnapshot snapshot = _secrets.Read();
+                bool canSanitize = snapshot.Status == SeerrApiKeyStatus.Present;
+
+                if (legacy.Length > 0)
+                {
+                    if (snapshot.Status == SeerrApiKeyStatus.Absent)
+                    {
+                        try
+                        {
+                            _secrets.SetKey(legacy);
+                            canSanitize = true;
+                        }
+                        catch (Exception ex) when (
+                            ex is IOException or UnauthorizedAccessException or ArgumentException)
+                        {
+                            _logger.LogWarning(
+                                "Media Bar Plus: could not move the Seerr API key out of the configuration file.");
+                            canSanitize = false;
+                        }
+                    }
+                    else if (snapshot.Status == SeerrApiKeyStatus.Unreadable)
+                    {
+                        _logger.LogWarning(
+                            "Media Bar Plus: could not read the Seerr API key file; the legacy key was kept in the configuration file.");
+                        canSanitize = false;
+                    }
+                }
+
+                if (!canSanitize)
+                {
+                    return;
+                }
+
+                if (_loadedFromBackup)
+                {
+                    try
+                    {
+                        WriteConfigurationFile(ConfigurationFilePath, Configuration.WithoutSecrets());
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        _logger.LogWarning(
+                            "Media Bar Plus: could not rewrite the main configuration file from the backup.");
+                    }
+                }
+
+                SanitizeConfigurationFile(ConfigurationFilePath);
+                SanitizeConfigurationFile(ConfigurationFilePath + ".bak");
+            }
+            catch (Exception ex) when (
+                ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                _logger.LogWarning(
+                    "Media Bar Plus: could not finish the Seerr API key migration.");
+            }
+        }
+
+        private void SanitizeConfigurationFile(string path)
+        {
+            try
+            {
+                if (!File.Exists(path))
+                {
+                    return;
+                }
+
+                if (!TryLoadConfiguration(path, out PluginConfiguration loaded))
+                {
+                    _logger.LogWarning(
+                        "Media Bar Plus: could not read the configuration file to remove the Seerr API key.");
+                    return;
+                }
+
+                if (string.IsNullOrEmpty(loaded.TrendingApiKey))
+                {
+                    return;
+                }
+
+                loaded.TrendingApiKey = string.Empty;
+                WriteConfigurationFile(path, loaded);
+            }
+            catch (IOException)
+            {
+                _logger.LogWarning(
+                    "Media Bar Plus: could not remove the Seerr API key from the configuration file.");
+            }
+            catch (UnauthorizedAccessException)
+            {
+                _logger.LogWarning(
+                    "Media Bar Plus: could not remove the Seerr API key from the configuration file.");
+            }
+        }
+
+        private static void WriteConfigurationFile(string path, PluginConfiguration configuration)
+        {
+            string? folder = Path.GetDirectoryName(path);
+            if (string.IsNullOrEmpty(folder))
+            {
+                throw new InvalidOperationException(
+                    "Media Bar Plus: configuration path has no folder.");
+            }
+
+            Directory.CreateDirectory(folder);
+            string temporary = path + ".tmp";
+            try
+            {
+                var serializer = new XmlSerializer(typeof(PluginConfiguration));
+                var settings = new XmlWriterSettings
+                {
+                    Indent = true,
+                    Encoding = new UTF8Encoding(false),
+                };
+                using (FileStream stream = new FileStream(
+                    temporary,
+                    FileMode.Create,
+                    FileAccess.Write,
+                    FileShare.None))
+                using (XmlWriter writer = XmlWriter.Create(stream, settings))
+                {
+                    serializer.Serialize(writer, configuration);
+                }
+
+                File.Move(temporary, path, overwrite: true);
+            }
+            finally
+            {
+                if (File.Exists(temporary))
+                {
+                    File.Delete(temporary);
+                }
+            }
         }
 
         public static bool IsOriginalMediaBarInstalled(IPluginManager? pluginManager)
@@ -193,13 +398,14 @@ namespace Jellyfin.Plugin.MediaBarPlus
             }
 
             PluginConfiguration typed = (PluginConfiguration)configuration;
+            PluginConfiguration sanitized;
             lock (ConfigurationSaveLock)
             {
-                SaveConfigurationToFile(typed);
-                Configuration = typed;
+                sanitized = SaveConfigurationToFile(typed);
+                Configuration = sanitized;
             }
 
-            ConfigurationChanged?.Invoke(this, typed);
+            ConfigurationChanged?.Invoke(this, sanitized);
             RefreshOriginalWarning(ServiceProvider.GetService<IPluginManager>());
         }
 
@@ -219,16 +425,19 @@ namespace Jellyfin.Plugin.MediaBarPlus
             string path = ConfigurationFilePath;
             if (TryLoadConfiguration(path, out PluginConfiguration configuration))
             {
+                _loadedFromBackup = false;
                 configuration.WebConfig ??= new WebConfig();
                 return configuration;
             }
 
             if (TryLoadConfiguration(path + ".bak", out configuration))
             {
+                _loadedFromBackup = true;
                 configuration.WebConfig ??= new WebConfig();
                 return configuration;
             }
 
+            _loadedFromBackup = false;
             return new PluginConfiguration();
         }
 
@@ -273,65 +482,140 @@ namespace Jellyfin.Plugin.MediaBarPlus
             return false;
         }
 
-        private void SaveConfigurationToFile(PluginConfiguration configuration)
+        private PluginConfiguration SaveConfigurationToFile(PluginConfiguration configuration)
         {
-            string path = ConfigurationFilePath;
-            string? folder = Path.GetDirectoryName(path);
-            if (string.IsNullOrEmpty(folder))
-            {
-                throw new InvalidOperationException("Media Bar Plus: configuration path has no folder.");
-            }
-
             lock (ConfigurationSaveLock)
             {
+                string path = ConfigurationFilePath;
+                string? folder = Path.GetDirectoryName(path);
+                if (string.IsNullOrEmpty(folder))
+                {
+                    throw new InvalidOperationException(
+                        "Media Bar Plus: configuration path has no folder.");
+                }
+
                 Directory.CreateDirectory(folder);
-                string temp = path + ".tmp";
-                try
-                {
-                    var serializer = new XmlSerializer(typeof(PluginConfiguration));
-                    var settings = new XmlWriterSettings
-                    {
-                        Indent = true,
-                        Encoding = new UTF8Encoding(false),
-                    };
-                    using (FileStream stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
-                    using (XmlWriter writer = XmlWriter.Create(stream, settings))
-                    {
-                        serializer.Serialize(writer, configuration);
-                    }
 
-                    if (TryLoadConfiguration(path, out _))
-                    {
-                        File.Copy(path, path + ".bak", overwrite: true);
-                    }
-
-                    File.Move(temp, path, overwrite: true);
-                }
-                finally
+                PluginConfiguration? source = null;
+                if (TryLoadConfiguration(path, out PluginConfiguration principal))
                 {
-                    if (File.Exists(temp))
+                    source = principal;
+                }
+                else if (TryLoadConfiguration(path + ".bak", out PluginConfiguration backup))
+                {
+                    source = backup;
+                }
+
+                if (source is not null)
+                {
+                    string legacy = source.TrendingApiKey?.Trim() ?? string.Empty;
+                    if (legacy.Length > 0)
                     {
-                        File.Delete(temp);
+                        if (_secrets is null)
+                        {
+                            throw new InvalidOperationException(
+                                "Media Bar Plus: the Seerr API key store is not available.");
+                        }
+
+                        SeerrApiKeySnapshot snapshot = _secrets.Read();
+                        if (snapshot.Status == SeerrApiKeyStatus.Absent)
+                        {
+                            try
+                            {
+                                _secrets.SetKey(legacy);
+                            }
+                            catch (Exception ex) when (
+                                ex is IOException or UnauthorizedAccessException or ArgumentException)
+                            {
+                                throw new InvalidOperationException(
+                                    "Media Bar Plus: could not save the Seerr API key.",
+                                    ex);
+                            }
+                        }
+                        else if (snapshot.Status == SeerrApiKeyStatus.Unreadable)
+                        {
+                            throw new InvalidOperationException(
+                                "Media Bar Plus: could not read the Seerr API key file.");
+                        }
                     }
                 }
+
+                PluginConfiguration sanitized = configuration.WithoutSecrets();
+                if (source is not null)
+                {
+                    WriteConfigurationFile(path + ".bak", source.WithoutSecrets());
+                }
+
+                WriteConfigurationFile(path, sanitized);
+                return sanitized;
             }
         }
 
         private static void CopyConfigurationBackup(MediaBarPlugin plugin)
         {
-            string path = plugin.ConfigurationFilePath;
-            try
+            lock (ConfigurationSaveLock)
             {
-                if (TryLoadConfiguration(path, out _))
+                string path = plugin.ConfigurationFilePath;
+                try
                 {
-                    File.Copy(path, path + ".bak", overwrite: true);
+                    if (!TryLoadConfiguration(path, out PluginConfiguration source))
+                    {
+                        plugin._logger.LogWarning(
+                            "Media Bar Plus: could not read the configuration file to copy the backup.");
+                        return;
+                    }
+
+                    string legacy = source.TrendingApiKey?.Trim() ?? string.Empty;
+                    bool hasLegacy = legacy.Length > 0;
+                    if (hasLegacy)
+                    {
+                        if (plugin._secrets is null)
+                        {
+                            plugin._logger.LogWarning(
+                                "Media Bar Plus: the Seerr API key store is not available; the backup was not copied.");
+                            return;
+                        }
+
+                        SeerrApiKeySnapshot snapshot = plugin._secrets.Read();
+                        if (snapshot.Status == SeerrApiKeyStatus.Absent)
+                        {
+                            try
+                            {
+                                plugin._secrets.SetKey(legacy);
+                            }
+                            catch (Exception ex) when (
+                                ex is IOException or UnauthorizedAccessException or ArgumentException)
+                            {
+                                plugin._logger.LogWarning(
+                                    "Media Bar Plus: could not move the Seerr API key; the backup was not copied.");
+                                return;
+                            }
+                        }
+                        else if (snapshot.Status == SeerrApiKeyStatus.Unreadable)
+                        {
+                            plugin._logger.LogWarning(
+                                "Media Bar Plus: could not read the Seerr API key file; the backup was not copied.");
+                            return;
+                        }
+                    }
+
+                    PluginConfiguration sanitized = source.WithoutSecrets();
+                    WriteConfigurationFile(path + ".bak", sanitized);
+                    if (hasLegacy)
+                    {
+                        WriteConfigurationFile(path, sanitized);
+                    }
                 }
-            }
-            catch (IOException)
-            {
-            }
-            catch (UnauthorizedAccessException)
-            {
+                catch (IOException)
+                {
+                    plugin._logger.LogWarning(
+                        "Media Bar Plus: could not copy the configuration backup.");
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    plugin._logger.LogWarning(
+                        "Media Bar Plus: could not copy the configuration backup.");
+                }
             }
         }
 

@@ -489,6 +489,10 @@
             min-width: 110px;
         }
 
+        #mediaBarPlusConfigurationPage [hidden] {
+            display: none !important;
+        }
+
         @media (max-width: 800px) {
             #mediaBarPlusConfigurationPage .mediaBarShell {
                 flex-direction: column;
@@ -734,7 +738,9 @@
                                 <div class="mediaBarField">
                                     <label class="mediaBarLabel" for="txtTrendingApiKey">API key</label>
                                     <input id="txtTrendingApiKey" data-id="txtTrendingApiKey" type="password" autocomplete="new-password" />
-                                    <div class="mediaBarHint">Seerr &gt; Settings &gt; General &gt; API Key. Stored on the server. The bar and non-admin users never see it; this admin page shows it masked.</div>
+                                    <div class="mediaBarHint">Seerr &gt; Settings &gt; General &gt; API Key. Stored on the server; the bar and non-admin users never see it.</div>
+                                    <div class="mediaBarHint" data-id="trendingApiKeyState">Not set.</div>
+                                    <button id="removeTrendingApiKey" type="button" class="mediaBarButton" hidden>Remove key</button>
                                 </div>
                                 <div class="mediaBarRow2">
                                     <div class="mediaBarField">

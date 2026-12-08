@@ -18,7 +18,6 @@ const SERVER_CONFIG = {
   VersionString: "embedded",
   TrendingEnabled: true,
   TrendingUrl: "http://seerr:5055",
-  TrendingApiKey: "chave-servidor",
   TrendingWindow: "week",
   TrendingPages: 4,
   WebConfig: {
@@ -502,8 +501,20 @@ const SCENARIOS = {
     );
     assert.equal(
       document.querySelector("[data-id=txtTrendingApiKey]").value,
-      "chave-servidor",
-      "TrendingApiKey",
+      "",
+      "campo da chave deveria nascer vazio",
+    );
+    assert.equal(
+      document.querySelector("[data-id=trendingApiKeyState]").textContent,
+      "Saved. Leave blank to keep it.",
+      "estado da chave salva",
+    );
+    const removeButton = document.querySelector("#removeTrendingApiKey");
+    assert.equal(removeButton.hidden, false, "botao remover escondido");
+    assert.equal(
+      getComputedStyle(removeButton).display === "none",
+      false,
+      "botao remover com display none",
     );
     assert.equal(
       document.querySelector("[data-id=selTrendingWindow]").value,
@@ -537,14 +548,56 @@ const SCENARIOS = {
     const save = document.querySelector("#saveConfig");
     await waitFor(() => !save.disabled, 4000, "save habilitado");
     save.click();
-    await waitFor(() => window.__saved.length === 1, 4000, "envio");
+    await waitFor(
+      () => window.__saved.length === 1 && window.__secretPosts.length === 1,
+      4000,
+      "envio",
+    );
 
     const { config } = window.__saved[0];
     assert.equal(config.TrendingEnabled, false, "TrendingEnabled");
     assert.equal(config.TrendingUrl, "http://outro:5055", "TrendingUrl");
-    assert.equal(config.TrendingApiKey, "nova-chave", "TrendingApiKey");
+    assert.equal(
+      Object.hasOwn(config, "TrendingApiKey"),
+      false,
+      "chave foi para o xml",
+    );
     assert.equal(config.TrendingWindow, "day", "TrendingWindow");
     assert.equal(config.TrendingPages, 2, "TrendingPages");
+    assert.equal(window.__secretPosts.length, 1, "rota do segredo");
+    assert.equal(window.__secretPosts[0].type, "POST", "metodo do segredo");
+    assert.equal(
+      JSON.parse(window.__secretPosts[0].data).seerrApiKey,
+      "nova-chave",
+      "chave enviada para a rota",
+    );
+    assert.equal(
+      JSON.parse(window.__secretPosts[0].data).clearSeerrApiKey,
+      false,
+      "clear enviado no save",
+    );
+    assert.equal(
+      JSON.stringify(
+        window.__callOrder.filter((item) => item !== "secrets-load"),
+      ),
+      JSON.stringify(["secrets", "config"]),
+      "ordem do save",
+    );
+    assert.equal(
+      document.querySelector("[data-id=txtTrendingApiKey]").value,
+      "",
+      "campo da chave nao foi limpo",
+    );
+    assert.equal(
+      document.querySelector("[data-id=trendingApiKeyState]").textContent,
+      "Saved. Leave blank to keep it.",
+      "estado depois do save",
+    );
+    assert.equal(
+      document.querySelector("#removeTrendingApiKey").hidden,
+      false,
+      "botao remover escondido depois do save",
+    );
     write(true, {});
   },
 
@@ -559,10 +612,16 @@ const SCENARIOS = {
 
     const key = document.querySelector("[data-id=txtTrendingApiKey]");
     assert.equal(key.type, "password", "campo da chave nao e password");
+    assert.equal(key.value, "", "campo da chave nao nasceu vazio");
     assert.equal(
       JSON.stringify(window.MediaBarConfig).includes("chave-servidor"),
       false,
       "chave apareceu no config da home",
+    );
+    assert.equal(
+      JSON.stringify(window.__serverConfig).includes("chave-servidor"),
+      false,
+      "chave apareceu no xml lido pela pagina",
     );
     write(true, {});
   },
@@ -598,7 +657,45 @@ const SCENARIOS = {
       "json",
       "resposta do teste sem dataType",
     );
+    assert.equal(
+      window.__secretPosts.length,
+      0,
+      "teste sem chave digitada chamou a rota do segredo",
+    );
     assert.equal(window.__processed, 0, "teste recarregou o dashboard");
+    write(true, {});
+  },
+
+  "teste com chave digitada salva a chave antes do refresh": async () => {
+    await waitFor(
+      () =>
+        document.querySelector("[data-id=txtTrendingUrl]").value ===
+        "http://seerr:5055",
+      4000,
+      "formulario preenchido",
+    );
+
+    document.querySelector("[data-id=txtTrendingApiKey]").value =
+      "chave-do-teste";
+    document.querySelector("#testTrending").click();
+    await waitFor(() => window.__refreshCalls.length === 1, 4000, "refresh");
+
+    assert.equal(
+      JSON.stringify(
+        window.__callOrder.filter((item) => item !== "secrets-load"),
+      ),
+      JSON.stringify(["secrets", "config", "refresh"]),
+      "ordem do teste com chave",
+    );
+    assert.equal(window.__secretPosts.length, 1, "chave nao foi salva");
+    assert.equal(window.__saved.length, 1, "config nao foi salva");
+    assert.equal(
+      document
+        .querySelector("#trendingTestStatus")
+        .textContent.includes("chave-do-teste"),
+      false,
+      "status vazou a chave",
+    );
     write(true, {});
   },
 
@@ -774,11 +871,368 @@ const SCENARIOS = {
       () =>
         document
           .querySelector("#trendingTestStatus")
-          .textContent.includes("Connection failed"),
+          .textContent.includes("Could not save the settings"),
       4000,
       "falha do save",
     );
     assert.equal(window.__ajaxCalls.length, 0, "chamou o endpoint sem salvar");
+    write(true, {});
+  },
+
+  "carrega sem chave no servidor": async () => {
+    await waitFor(
+      () =>
+        document.querySelector("[data-id=numShuffleInterval]").value === "4321",
+      4000,
+      "formulario preenchido",
+    );
+
+    assert.equal(
+      document.querySelector("[data-id=txtTrendingApiKey]").value,
+      "",
+      "campo da chave deveria nascer vazio",
+    );
+    assert.equal(
+      document.querySelector("[data-id=trendingApiKeyState]").textContent,
+      "Not set.",
+      "estado sem chave",
+    );
+    const removeButton = document.querySelector("#removeTrendingApiKey");
+    assert.equal(removeButton.hidden, true, "botao remover visivel sem chave");
+    assert.equal(
+      getComputedStyle(removeButton).display,
+      "none",
+      "botao remover com display diferente de none",
+    );
+    write(true, {});
+  },
+
+  "falha ao consultar o estado da chave": async () => {
+    await waitFor(
+      () =>
+        document.querySelector("[data-id=numShuffleInterval]").value === "4321",
+      4000,
+      "formulario preenchido",
+    );
+
+    assert.equal(
+      document.querySelector("[data-id=trendingApiKeyState]").textContent,
+      "Could not check key state.",
+      "estado de falha do segredo",
+    );
+    assert.equal(
+      document.querySelector("#removeTrendingApiKey").hidden,
+      true,
+      "botao remover visivel com falha do segredo",
+    );
+    assert.equal(
+      document.querySelector("#saveConfig").disabled,
+      false,
+      "pagina ficou inutilizavel com a falha do segredo",
+    );
+    write(true, {});
+  },
+
+  "ignora chave vinda no xml": async () => {
+    await waitFor(
+      () =>
+        document.querySelector("[data-id=numShuffleInterval]").value === "4321",
+      4000,
+      "formulario preenchido",
+    );
+
+    assert.equal(
+      document.querySelector("[data-id=txtTrendingApiKey]").value,
+      "",
+      "campo aceitou a chave do xml",
+    );
+    assert.equal(
+      document.querySelector("[data-id=trendingApiKeyState]").textContent,
+      "Saved. Leave blank to keep it.",
+      "estado da chave",
+    );
+
+    const save = document.querySelector("#saveConfig");
+    await waitFor(() => !save.disabled, 4000, "save habilitado");
+    save.click();
+    await waitFor(() => window.__saved.length === 1, 4000, "envio");
+    assert.equal(
+      Object.hasOwn(window.__saved[0].config, "TrendingApiKey"),
+      false,
+      "chave voltou para o xml",
+    );
+    write(true, {});
+  },
+
+  "limpa campo preenchido pelo navegador": async () => {
+    await waitFor(
+      () =>
+        document.querySelector("[data-id=numShuffleInterval]").value === "4321",
+      4000,
+      "formulario preenchido",
+    );
+
+    assert.equal(
+      document.querySelector("[data-id=txtTrendingApiKey]").value,
+      "",
+      "campo preenchido pelo navegador nao foi limpo",
+    );
+    assert.equal(
+      document.querySelector("[data-id=trendingApiKeyState]").textContent,
+      "Saved. Leave blank to keep it.",
+      "estado da chave",
+    );
+    write(true, {});
+  },
+
+  "salvar sem digitar chave nao chama a rota do segredo": async () => {
+    await waitFor(
+      () =>
+        document.querySelector("[data-id=txtTrendingUrl]").value ===
+        "http://seerr:5055",
+      4000,
+      "formulario preenchido",
+    );
+
+    const save = document.querySelector("#saveConfig");
+    await waitFor(() => !save.disabled, 4000, "save habilitado");
+    save.click();
+    await waitFor(() => window.__saved.length === 1, 4000, "envio");
+
+    const { config } = window.__saved[0];
+    assert.equal(
+      Object.hasOwn(config, "TrendingApiKey"),
+      false,
+      "chave foi para o xml",
+    );
+    assert.equal(
+      window.__secretPosts.length,
+      0,
+      "salvar sem chave chamou a rota do segredo",
+    );
+    assert.equal(
+      document.querySelector("[data-id=txtTrendingApiKey]").value,
+      "",
+      "campo da chave mudou sozinho",
+    );
+    write(true, {});
+  },
+
+  "remover a chave": async () => {
+    await waitFor(
+      () =>
+        document.querySelector("[data-id=txtTrendingUrl]").value ===
+        "http://seerr:5055",
+      4000,
+      "formulario preenchido",
+    );
+
+    const removeButton = document.querySelector("#removeTrendingApiKey");
+    assert.equal(removeButton.hidden, false, "botao remover escondido");
+    removeButton.click();
+    await waitFor(
+      () =>
+        document.querySelector("[data-id=trendingApiKeyState]").textContent ===
+        "Not set.",
+      4000,
+      "remocao",
+    );
+
+    assert.equal(window.__secretPosts[0].type, "POST", "metodo da remocao");
+    assert.equal(
+      JSON.parse(window.__secretPosts[0].data).clearSeerrApiKey,
+      true,
+      "clear nao foi enviado",
+    );
+    assert.equal(
+      document.querySelector("[data-id=trendingApiKeyState]").textContent,
+      "Not set.",
+      "estado depois da remocao",
+    );
+    assert.equal(
+      document.querySelector("[data-id=txtTrendingApiKey]").value,
+      "",
+      "campo da chave depois da remocao",
+    );
+    assert.equal(removeButton.hidden, true, "botao remover continua visivel");
+    assert.equal(
+      getComputedStyle(removeButton).display,
+      "none",
+      "botao remover com display diferente de none",
+    );
+    assert.equal(window.__saved.length, 0, "remover a chave salvou a config");
+    write(true, {});
+  },
+
+  "falha ao remover a chave": async () => {
+    await waitFor(
+      () =>
+        document.querySelector("[data-id=txtTrendingUrl]").value ===
+        "http://seerr:5055",
+      4000,
+      "formulario preenchido",
+    );
+
+    window.__secretsClearFailure = true;
+    const removeButton = document.querySelector("#removeTrendingApiKey");
+    removeButton.click();
+    await waitFor(
+      () =>
+        document.querySelector("#trendingTestStatus").textContent ===
+        "Could not remove the key.",
+      4000,
+      "falha da remocao",
+    );
+
+    assert.equal(
+      document.querySelector("[data-id=trendingApiKeyState]").textContent,
+      "Saved. Leave blank to keep it.",
+      "estado mudou depois da falha",
+    );
+    assert.equal(removeButton.disabled, false, "botao nao foi reabilitado");
+    assert.equal(window.__secretPosts.length, 1, "tentativas da remocao");
+    write(true, {});
+  },
+
+  "falha ao salvar a chave": async () => {
+    await waitFor(
+      () =>
+        document.querySelector("[data-id=txtTrendingUrl]").value ===
+        "http://seerr:5055",
+      4000,
+      "formulario preenchido",
+    );
+
+    window.__secretsSaveFailure = true;
+    document.querySelector("[data-id=txtTrendingApiKey]").value = "chave-nova";
+    const save = document.querySelector("#saveConfig");
+    await waitFor(() => !save.disabled, 4000, "save habilitado");
+    save.click();
+    await waitFor(
+      () =>
+        document.querySelector("#trendingTestStatus").textContent ===
+        "Could not save the API key.",
+      4000,
+      "falha do segredo",
+    );
+
+    assert.equal(window.__saved.length, 0, "salvou a config com o segredo falhando");
+    assert.equal(window.__processed, 0, "processou sucesso com o segredo falhando");
+    assert.equal(
+      document.querySelector("[data-id=txtTrendingApiKey]").value,
+      "chave-nova",
+      "campo perdeu o texto digitado",
+    );
+    assert.equal(
+      document.querySelector("[data-id=trendingApiKeyState]").textContent,
+      "Saved. Leave blank to keep it.",
+      "estado virou Not set depois da falha",
+    );
+    write(true, {});
+  },
+
+  "chave salva e config falha": async () => {
+    await waitFor(
+      () =>
+        document.querySelector("[data-id=txtTrendingUrl]").value ===
+        "http://seerr:5055",
+      4000,
+      "formulario preenchido",
+    );
+
+    window.__saveFailure = true;
+    document.querySelector("[data-id=txtTrendingApiKey]").value = "chave-nova";
+    const save = document.querySelector("#saveConfig");
+    await waitFor(() => !save.disabled, 4000, "save habilitado");
+    save.click();
+    await waitFor(
+      () =>
+        document.querySelector("#trendingTestStatus").textContent ===
+        "Key saved; settings not saved.",
+      4000,
+      "falha da config depois da chave",
+    );
+
+    assert.equal(window.__secretPosts.length, 1, "chave nao foi salva");
+    assert.equal(window.__processed, 0, "processou sucesso com a config falhando");
+    assert.equal(
+      document.querySelector("[data-id=txtTrendingApiKey]").value,
+      "chave-nova",
+      "campo perdeu o texto digitado",
+    );
+    assert.equal(
+      document.querySelector("[data-id=trendingApiKeyState]").textContent,
+      "Saved. Leave blank to keep it.",
+      "estado depois da chave salva",
+    );
+    write(true, {});
+  },
+
+  "contrato errado ao salvar a chave": async () => {
+    await waitFor(
+      () =>
+        document.querySelector("[data-id=txtTrendingUrl]").value ===
+        "http://seerr:5055",
+      4000,
+      "formulario preenchido",
+    );
+
+    window.__secretsSaveResult = false;
+    document.querySelector("[data-id=txtTrendingApiKey]").value = "chave-nova";
+    const save = document.querySelector("#saveConfig");
+    await waitFor(() => !save.disabled, 4000, "save habilitado");
+    save.click();
+    await waitFor(
+      () =>
+        document.querySelector("#trendingTestStatus").textContent ===
+        "Could not save the API key.",
+      4000,
+      "contrato errado do segredo",
+    );
+
+    assert.equal(window.__saved.length, 0, "salvou a config mesmo com contrato errado");
+    assert.equal(
+      document.querySelector("[data-id=txtTrendingApiKey]").value,
+      "chave-nova",
+      "campo perdeu o texto digitado",
+    );
+    assert.equal(
+      document.querySelector("[data-id=trendingApiKeyState]").textContent,
+      "Saved. Leave blank to keep it.",
+      "estado virou Not set com o contrato errado",
+    );
+    write(true, {});
+  },
+
+  "contrato errado ao remover a chave": async () => {
+    await waitFor(
+      () =>
+        document.querySelector("[data-id=txtTrendingUrl]").value ===
+        "http://seerr:5055",
+      4000,
+      "formulario preenchido",
+    );
+
+    window.__secretsClearResult = true;
+    document.querySelector("#removeTrendingApiKey").click();
+    await waitFor(
+      () =>
+        document.querySelector("#trendingTestStatus").textContent ===
+        "Could not remove the key.",
+      4000,
+      "contrato errado da remocao",
+    );
+
+    assert.equal(
+      document.querySelector("[data-id=trendingApiKeyState]").textContent,
+      "Saved. Leave blank to keep it.",
+      "estado virou Not set com o contrato errado",
+    );
+    assert.equal(
+      document.querySelector("#removeTrendingApiKey").hidden,
+      false,
+      "botao remover sumiu com a falha",
+    );
     write(true, {});
   },
 
@@ -929,6 +1383,29 @@ const CONFIG_HTML = await readFile(
   "utf8",
 );
 
+test("html nao promete mostrar a chave e esconde o botao", () => {
+  assert.equal(
+    CONFIG_HTML.includes("this admin page shows it masked"),
+    false,
+    "texto antigo da chave ainda esta no html",
+  );
+  assert.equal(
+    CONFIG_HTML.includes("trendingApiKeyState"),
+    true,
+    "estado da chave ausente",
+  );
+  assert.equal(
+    CONFIG_HTML.includes("#mediaBarPlusConfigurationPage [hidden]"),
+    true,
+    "regra de hidden ausente",
+  );
+  assert.equal(
+    CONFIG_HTML.includes('id="removeTrendingApiKey"'),
+    true,
+    "botao remover ausente",
+  );
+});
+
 const SCENARIO_FLAGS = {
   "funciona sem window.MediaBarConfig": { skipMediaBarConfig: true },
   "reabilita com a config desabilitada": { serverEnabled: "Disabled" },
@@ -936,6 +1413,10 @@ const SCENARIO_FLAGS = {
   "save continua bloqueado se o load falhar": { loadFailure: true },
   "teste bloqueado antes do load": { loadDelay: 800 },
   "avisa quando o original esta instalado": { originalInstalled: true },
+  "carrega sem chave no servidor": { hasSeerrApiKey: false },
+  "falha ao consultar o estado da chave": { secretsLoadFailure: true },
+  "ignora chave vinda no xml": { serverSendsKey: true },
+  "limpa campo preenchido pelo navegador": { prefilledKey: true },
 };
 
 const FAKES = (scenario) => {
@@ -952,6 +1433,7 @@ window.__scenario = ${JSON.stringify(scenario)};
 window.__saved = [];
 window.__processed = 0;
 window.__serverConfig = ${JSON.stringify(SERVER_CONFIG)};
+${flags.serverSendsKey ? 'window.__serverConfig.TrendingApiKey = "chave-servidor";' : ""}
 ${serverEnabled}
 ${flags.originalInstalled ? "window.__serverConfig.WebConfig.OriginalMediaBarInstalled = true;" : ""}
 ${mediaBarConfig}
@@ -962,6 +1444,16 @@ window.__ajaxFailure = false;
 window.__ajaxDelay = 0;
 window.__ajaxResult = { configured: true, reachable: true, candidates: 20, matched: 5 };
 window.__ajaxCalls = [];
+window.__refreshCalls = [];
+window.__secretCalls = [];
+window.__secretPosts = [];
+window.__callOrder = [];
+window.__hasSeerrApiKey = ${flags.hasSeerrApiKey === false ? "false" : "true"};
+window.__secretsLoadFailure = ${Boolean(flags.secretsLoadFailure)};
+window.__secretsSaveFailure = false;
+window.__secretsClearFailure = false;
+window.__secretsSaveResult = undefined;
+window.__secretsClearResult = undefined;
 window.Dashboard = {
   showLoadingMsg() {},
   hideLoadingMsg() {},
@@ -992,13 +1484,58 @@ window.ApiClient = {
     return Promise.resolve().then(respond);
   },
   updatePluginConfiguration(id, config) {
+    window.__callOrder.push("config");
     window.__saved.push({ id, config: structuredClone(config) });
     if (window.__saveFailure) return Promise.reject(new Error("falha de teste"));
     return Promise.resolve();
   },
   ajax(options) {
-    window.__ajaxCalls.push(options);
+    const url = options.url || "";
+    const isSecrets = url.includes("MediaBarPlus/Secrets");
+    const isRefresh = url.includes("MediaBarPlus/Trending/Refresh");
+    if (isSecrets) {
+      window.__secretCalls.push(options);
+      if (options.type === "POST") {
+        window.__secretPosts.push(options);
+        window.__callOrder.push("secrets");
+      } else {
+        window.__callOrder.push("secrets-load");
+      }
+    } else {
+      window.__ajaxCalls.push(options);
+      if (isRefresh) {
+        window.__refreshCalls.push(options);
+        window.__callOrder.push("refresh");
+      }
+    }
+
     const respond = () => {
+      if (isSecrets) {
+        if (options.type === "GET") {
+          if (window.__secretsLoadFailure) throw new Error("falha de segredo");
+          return { hasSeerrApiKey: window.__hasSeerrApiKey === true };
+        }
+
+        const body = JSON.parse(options.data || "{}");
+        if (body.clearSeerrApiKey === true) {
+          if (window.__secretsClearFailure) throw new Error("falha de segredo");
+          const clearResult =
+            window.__secretsClearResult === undefined
+              ? false
+              : window.__secretsClearResult;
+          window.__hasSeerrApiKey = clearResult;
+          return { hasSeerrApiKey: clearResult };
+        }
+
+        if (window.__secretsSaveFailure) throw new Error("falha de segredo");
+        const saveResult =
+          window.__secretsSaveResult === undefined
+            ? true
+            : window.__secretsSaveResult;
+        window.__hasSeerrApiKey = saveResult;
+        return { hasSeerrApiKey: saveResult };
+      }
+
       if (window.__ajaxFailure) throw new Error("falha de ajax");
       const data = structuredClone(window.__ajaxResult);
       if (options.dataType === "json") return data;
@@ -1006,7 +1543,8 @@ window.ApiClient = {
         headers: { "Content-Type": "application/json" },
       });
     };
-    if (window.__ajaxDelay > 0) {
+
+    if (isRefresh && window.__ajaxDelay > 0) {
       return new Promise((resolve, reject) => {
         setTimeout(() => {
           try {
@@ -1076,11 +1614,16 @@ const RUNNER = `<script>
 })();
 </script>`;
 
-const pageFor = (name) =>
-  CONFIG_HTML.replace("<body>", `<body>\n${FAKES(name)}`).replace(
+const pageFor = (name) => {
+  const flags = SCENARIO_FLAGS[name] || {};
+  const prefill = flags.prefilledKey
+    ? '<script>document.querySelector("[data-id=txtTrendingApiKey]").value = "chave-antiga";</script>'
+    : "";
+  return CONFIG_HTML.replace("<body>", `<body>\n${FAKES(name)}`).replace(
     "</body>",
-    `<script src="/slideshowpure.js"></script>\n${RUNNER}\n</body>`,
+    `${prefill}<script src="/slideshowpure.js"></script>\n${RUNNER}\n</body>`,
   );
+};
 
 async function runScenario(name) {
   const page = pageFor(name);

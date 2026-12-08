@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/iMund/jellyfin-plugin-media-bar/main/src/logo.png",
     "versions": [
       {
+        "version": "3.2.0.0",
+        "changelog": "Stores the Seerr API key on the server, outside the plugin XML. Updating from 3.1.x keeps the saved key. The settings page never shows the key.",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/iMund/jellyfin-plugin-media-bar/releases/download/v3.2.0.0/MediaBarPlus-12.0.0.zip",
+        "checksum": "70348b13118c17fdb6a1f0eb824f0c70",
+        "timestamp": "2026-12-08T03:53:44Z"
+      },
+      {
         "version": "3.1.1.0",
         "changelog": "New name: Media Bar Plus. Fixes trending titles not showing in the bar. Restart Jellyfin twice after updating.",
         "targetAbi": "12.0.0.0",

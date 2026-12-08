@@ -16,7 +16,7 @@ Based on the original Media Bar by [MakD](https://github.com/MakD/Jellyfin-Media
 
 ## Before you install
 
-- **Uninstall the original Media Bar.** Media Bar Plus and the original both change the Jellyfin home screen and cannot run together. Settings from the original Media Bar or from the old fork are not migrated; settings from Media Bar Plus 3.1.0.0 are kept. Note the Seerr URL and API key before switching.
+- **Uninstall the original Media Bar.** Media Bar Plus and the original both change the Jellyfin home screen and cannot run together. Settings from the original Media Bar or from the old fork are not migrated; settings from Media Bar Plus 3.1.x are kept, including the Seerr API key. Note the Seerr URL and API key before switching from those older builds.
 - **Install File Transformation.** Media Bar Plus needs [File Transformation](https://github.com/IAmParadox27/jellyfin-plugin-file-transformation) `3.0.3.0` or newer, installed and enabled. Without it, the bar does not appear.
 
 ## Reporting Issues
@@ -44,10 +44,12 @@ If you prefer to install by hand:
 1. Download `MediaBarPlus-12.0.0.zip` from the releases page, or build it with `./empacotar.sh`.
 2. Stop Jellyfin.
 3. Uninstall the original Media Bar from Dashboard > Plugins, or move its folder out of the plugins folder. Also move any old fork folder (`Media Bar_*` or `MediaBar_*`): those builds use another plugin ID, but they change the same home screen.
-4. Create a folder named `Media Bar Plus_3.1.1.0` and extract the zip into it. The zip has the DLL, `meta.json` and the logo at the root.
+4. Create a folder named `Media Bar Plus_3.2.0.0` and extract the zip into it. The zip has the DLL, `meta.json` and the logo at the root.
 5. Start Jellyfin and refresh the web page with the cache disabled.
 
-Settings from the original Media Bar or from the old fork are not migrated; settings from Media Bar Plus 3.1.0.0 are kept. Configure the bar again only if you came from those builds and paste the Seerr API key. The old configuration file is left untouched.
+Settings from the original Media Bar or from the old fork are not migrated; settings from Media Bar Plus 3.1.x are kept. When updating from 3.1.x, the Seerr API key is moved out of the plugin XML into a server-side file automatically; you do not need to paste it again. Configure the bar again only if you came from those older builds and paste the Seerr API key. The old configuration file is left untouched.
+
+**Seerr API key storage.** The key is stored at `data/MediaBarPlus/seerr-api-key` with mode `0600` on Linux. The settings page never shows the value: it only reports whether a key is saved and offers a "Remove key" button. The Jellyfin backup does not include `Data/MediaBarPlus`, so restoring a backup requires pasting the key again. Downgrading to 3.1.x also requires pasting the key again, because 3.1.x does not read the new file.
 
 **File ownership.** When installing by hand, the plugin folder must have the same owner as the `plugins` folder. Jellyfin writes `meta.json` inside plugin folders at startup; if it cannot, the server does not finish starting and answers 503. On Linux, with the server stopped:
 
@@ -66,7 +68,7 @@ On Jellyfin 12.x the JavaScript and CSS are embedded in the plugin DLL and serve
 
 ### Trending from Seerr
 
-The Trending tab connects the bar to Seerr. Enter the Seerr address (without `/api/v1`) and an API key from Seerr > Settings > General. The plugin asks Seerr for the current trending movies and series, keeps only titles that exist in your library, and shows them in Seerr's order. Nothing outside the library appears, and there is no request button.
+The Trending tab connects the bar to Seerr. Enter the Seerr address (without `/api/v1`) and an API key from Seerr > Settings > General. The key is saved on the server and is never sent back to the browser; the page only tells you whether a key is saved. The plugin asks Seerr for the current trending movies and series, keeps only titles that exist in your library, and shows them in Seerr's order. Nothing outside the library appears, and there is no request button.
 
 The list is cached on the server for up to 24 hours and refreshed after 2 hours. If Seerr is offline, the last good list stays. When nothing matches, the bar falls back to the playlist or the library.
 

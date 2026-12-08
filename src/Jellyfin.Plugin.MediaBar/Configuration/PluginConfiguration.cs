@@ -193,6 +193,13 @@ namespace Jellyfin.Plugin.MediaBarPlus.Configuration
         }
 
         public WebConfig WebConfig { get; set; } = new WebConfig();
+
+        public PluginConfiguration WithoutSecrets()
+        {
+            var clone = (PluginConfiguration)MemberwiseClone();
+            clone.TrendingApiKey = string.Empty;
+            return clone;
+        }
     }
 
     public class WebConfig

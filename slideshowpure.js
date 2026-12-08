@@ -5419,6 +5419,7 @@ const ConfigPage = {
   loadToken: 0,
   saving: false,
   testing: false,
+  hasSeerrApiKey: false,
 
   currentPage() {
     return document.getElementById("mediaBarPlusConfigurationPage");
@@ -5511,10 +5512,59 @@ const ConfigPage = {
         this.testTrending(event).catch(() => {});
       });
     }
+
+    const removeButton = page.querySelector("#removeTrendingApiKey");
+    if (removeButton) {
+      removeButton.addEventListener("click", (event) => {
+        event.preventDefault();
+        this.removeSecrets(page).catch(() => {});
+      });
+    }
   },
 
   read(page, id) {
     return page.querySelector(`[data-id=${id}]`);
+  },
+
+  clearSecretsField(page) {
+    const field = this.read(page, "txtTrendingApiKey");
+    if (field) field.value = "";
+  },
+
+  applySecretsState(page, hasKey, { clearField = false } = {}) {
+    this.hasSeerrApiKey = hasKey === true;
+    const state = this.read(page, "trendingApiKeyState");
+    if (state) {
+      state.textContent = this.hasSeerrApiKey
+        ? "Saved. Leave blank to keep it."
+        : "Not set.";
+    }
+
+    const button = page.querySelector("#removeTrendingApiKey");
+    if (button) button.hidden = !this.hasSeerrApiKey;
+
+    if (clearField) this.clearSecretsField(page);
+  },
+
+  applySecretsError(page) {
+    const state = this.read(page, "trendingApiKeyState");
+    if (state) state.textContent = "Could not check key state.";
+    const button = page.querySelector("#removeTrendingApiKey");
+    if (button) button.hidden = true;
+    this.clearSecretsField(page);
+  },
+
+  async loadSecrets(page) {
+    try {
+      const result = await window.ApiClient.ajax({
+        type: "GET",
+        url: window.ApiClient.getUrl("MediaBarPlus/Secrets"),
+        dataType: "json",
+      });
+      return result && result.hasSeerrApiKey === true;
+    } catch {
+      return null;
+    }
   },
 
   async load(page) {
@@ -5534,9 +5584,10 @@ const ConfigPage = {
     window.Dashboard?.showLoadingMsg?.();
 
     try {
-      const config = await window.ApiClient.getPluginConfiguration(
-        CONFIG_PAGE_PLUGIN_ID,
-      );
+      const [config, secrets] = await Promise.all([
+        window.ApiClient.getPluginConfiguration(CONFIG_PAGE_PLUGIN_ID),
+        this.loadSecrets(page),
+      ]);
       if (token !== this.loadToken || this.currentPage() !== page) return;
 
       const setValue = (id, value) => {
@@ -5556,7 +5607,11 @@ const ConfigPage = {
 
       setChecked("chkTrendingEnabled", config.TrendingEnabled);
       setValue("txtTrendingUrl", config.TrendingUrl || "");
-      setValue("txtTrendingApiKey", config.TrendingApiKey || "");
+      if (secrets === null) {
+        this.applySecretsError(page);
+      } else {
+        this.applySecretsState(page, secrets, { clearField: true });
+      }
       setValue(
         "selTrendingWindow",
         String(config.TrendingWindow || "day").toLowerCase() === "week"
@@ -5624,7 +5679,6 @@ const ConfigPage = {
       VersionString: value("txtVersionString"),
       TrendingEnabled: checked("chkTrendingEnabled"),
       TrendingUrl: value("txtTrendingUrl").trim(),
-      TrendingApiKey: value("txtTrendingApiKey").trim(),
       TrendingWindow: value("selTrendingWindow") === "week" ? "week" : "day",
       TrendingPages: Number.isFinite(pages) ? Math.min(Math.max(pages, 1), 5) : 3,
       WebConfig: {
@@ -5649,12 +5703,84 @@ const ConfigPage = {
     };
   },
 
+  async saveSecrets(page) {
+    const field = this.read(page, "txtTrendingApiKey");
+    const key = field ? field.value.trim() : "";
+    if (!key) return false;
+
+    let result;
+    try {
+      result = await window.ApiClient.ajax({
+        type: "POST",
+        url: window.ApiClient.getUrl("MediaBarPlus/Secrets"),
+        contentType: "application/json",
+        data: JSON.stringify({
+          seerrApiKey: key,
+          clearSeerrApiKey: false,
+        }),
+        dataType: "json",
+      });
+    } catch {
+      throw new Error("Could not save the API key.");
+    }
+
+    if (!result || result.hasSeerrApiKey !== true) {
+      throw new Error("Could not save the API key.");
+    }
+
+    this.applySecretsState(page, true);
+    return true;
+  },
+
+  async removeSecrets(page) {
+    const button = page.querySelector("#removeTrendingApiKey");
+    if (button) button.disabled = true;
+
+    try {
+      let result;
+      try {
+        result = await window.ApiClient.ajax({
+          type: "POST",
+          url: window.ApiClient.getUrl("MediaBarPlus/Secrets"),
+          contentType: "application/json",
+          data: JSON.stringify({ clearSeerrApiKey: true }),
+          dataType: "json",
+        });
+      } catch {
+        throw new Error("Could not remove the key.");
+      }
+
+      if (!result || result.hasSeerrApiKey !== false) {
+        throw new Error("Could not remove the key.");
+      }
+
+      this.applySecretsState(page, false, { clearField: true });
+      this.setTestStatus(page, "Key removed.", "ok");
+    } catch {
+      this.setTestStatus(page, "Could not remove the key.", "error");
+      console.error("Media Bar Plus: failed to remove the API key.");
+    } finally {
+      if (button) button.disabled = false;
+    }
+  },
+
   async saveConfiguration(page, { processResult }) {
+    const keySaved = await this.saveSecrets(page);
     const config = this.buildConfiguration(page);
-    const result = await window.ApiClient.updatePluginConfiguration(
-      CONFIG_PAGE_PLUGIN_ID,
-      config,
-    );
+
+    let result;
+    try {
+      result = await window.ApiClient.updatePluginConfiguration(
+        CONFIG_PAGE_PLUGIN_ID,
+        config,
+      );
+    } catch {
+      throw new Error(
+        keySaved ? "Key saved; settings not saved." : "Could not save the settings.",
+      );
+    }
+
+    this.clearSecretsField(page);
 
     if (processResult) {
       window.Dashboard?.processPluginConfigurationUpdateResult?.(result);
@@ -5676,7 +5802,12 @@ const ConfigPage = {
     try {
       await this.saveConfiguration(page, { processResult: true });
     } catch (error) {
-      console.error("Media Bar Plus: failed to save configuration:", error);
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : "Could not save the settings.";
+      this.setTestStatus(page, message, "error");
+      console.error("Media Bar Plus: failed to save the settings.");
     } finally {
       this.saving = false;
       if (this.loaded) this.setSaveEnabled(page, true);
@@ -5699,8 +5830,12 @@ const ConfigPage = {
       try {
         await this.saveConfiguration(page, { processResult: false });
       } catch (error) {
-        console.error("Media Bar Plus: failed to save before testing:", error);
-        this.setTestStatus(page, "Connection failed.", "error");
+        const message =
+          error instanceof Error && error.message
+            ? error.message
+            : "Could not save the settings.";
+        this.setTestStatus(page, message, "error");
+        console.error("Media Bar Plus: failed to save before testing.");
         return;
       }
 
