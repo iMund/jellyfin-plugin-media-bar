@@ -204,6 +204,101 @@ using JsonDocument disabledDocument = JsonDocument.Parse(
 Check("Enabled desabilitado no JSON",
     disabledDocument.RootElement.GetProperty("Enabled").GetString() == "Disabled");
 
+// --- 3.4.0.0: layout por aparelho ---
+
+var layoutPadrao = new WebConfig();
+Check("config 3.4 tem layout padrao",
+    layoutPadrao.LayoutDesktop == "marquee" &&
+    layoutPadrao.LayoutMobile == "marquee" &&
+    layoutPadrao.AllowUserLayout,
+    $"{layoutPadrao.LayoutDesktop}/{layoutPadrao.LayoutMobile}/{layoutPadrao.AllowUserLayout}");
+
+Check("allow user layout padrao true", layoutPadrao.AllowUserLayout);
+
+var layoutNormalizado = new WebConfig
+{
+    LayoutDesktop = "PLATE",
+    LayoutMobile = " Classic ",
+};
+Check("layout desktop normaliza",
+    layoutNormalizado.LayoutDesktop == "plate",
+    layoutNormalizado.LayoutDesktop);
+Check("layout mobile aceita classic",
+    layoutNormalizado.LayoutMobile == "classic",
+    layoutNormalizado.LayoutMobile);
+
+var layoutInvalido = new WebConfig
+{
+    LayoutDesktop = "bogus",
+    LayoutMobile = string.Empty,
+};
+Check("layout invalido vira marquee",
+    layoutInvalido.LayoutDesktop == "marquee" &&
+    layoutInvalido.LayoutMobile == "marquee",
+    $"{layoutInvalido.LayoutDesktop}/{layoutInvalido.LayoutMobile}");
+
+var layoutConfig = new PluginConfiguration
+{
+    TrendingApiKey = "segredo-do-layout",
+    WebConfig = new WebConfig
+    {
+        LayoutDesktop = "plate",
+        LayoutMobile = "classic",
+        AllowUserLayout = false,
+    },
+};
+
+string layoutHtml = TransformationPatches.BuildIndexHtml(
+    Contents,
+    Template,
+    layoutConfig,
+    "../MediaBarPlus",
+    "3.4.0.0");
+
+int layoutStart = layoutHtml.IndexOf(Marker, StringComparison.Ordinal);
+Check("config de layout presente", layoutStart >= 0);
+layoutStart += Marker.Length;
+int layoutEnd = layoutHtml.IndexOf(
+    ";</script>",
+    layoutStart,
+    StringComparison.Ordinal);
+Check("config de layout termina", layoutEnd > layoutStart);
+
+string layoutJson = layoutHtml[layoutStart..layoutEnd];
+using JsonDocument layoutDocument = JsonDocument.Parse(layoutJson);
+JsonElement layoutRoot = layoutDocument.RootElement;
+Check("patch inclui os tres campos",
+    layoutRoot.GetProperty("LayoutDesktop").GetString() == "plate" &&
+    layoutRoot.GetProperty("LayoutMobile").GetString() == "classic" &&
+    layoutRoot.GetProperty("AllowUserLayout").GetBoolean() == false);
+Check("patch trava layout quando escolha desligada",
+    layoutRoot.TryGetProperty("lock", out JsonElement layoutLock) &&
+    layoutLock.ValueKind == JsonValueKind.Array &&
+    layoutLock.EnumerateArray().Any(item => item.GetString() == "layout"));
+Check("patch de layout nao vaza segredo",
+    !layoutJson.Contains("segredo-do-layout", StringComparison.Ordinal) &&
+    !layoutRoot.TryGetProperty("TrendingApiKey", out _));
+
+var layoutAbertoConfig = new PluginConfiguration
+{
+    WebConfig = new WebConfig { AllowUserLayout = true },
+};
+string layoutAbertoHtml = TransformationPatches.BuildIndexHtml(
+    Contents,
+    Template,
+    layoutAbertoConfig,
+    "../MediaBarPlus",
+    "3.4.0.0");
+int abertoString = layoutAbertoHtml.IndexOf(Marker, StringComparison.Ordinal) + Marker.Length;
+int abertoFim = layoutAbertoHtml.IndexOf(
+    ";</script>",
+    abertoString,
+    StringComparison.Ordinal);
+using JsonDocument layoutAbertoDocument = JsonDocument.Parse(
+    layoutAbertoHtml[abertoString..abertoFim]);
+Check("patch nao trava quando escolha ligada",
+    !layoutAbertoDocument.RootElement.TryGetProperty("lock", out _));
+
 var cdnConfig = new PluginConfiguration
 {
     VersionString = "2.4.12.0",
@@ -318,7 +413,7 @@ try
         pluginAssembly.GetName().Name == "Jellyfin.Plugin.MediaBarPlus",
         pluginAssembly.GetName().Name ?? "");
     Check("assembly do plugin tem a versao",
-        pluginAssembly.GetName().Version?.ToString() == "3.3.0.0",
+        pluginAssembly.GetName().Version?.ToString() == "3.4.0.0",
         pluginAssembly.GetName().Version?.ToString() ?? "");
     Check("assembly do plugin tem o titulo novo",
         pluginAssembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title == "Media Bar Plus",
@@ -1516,9 +1611,9 @@ Check("falha do seerr nao derruba o cache",
         MediaBarPlugin plugin = CriarPlugin(paths, serializer, manager);
 
         LocalPlugin atual = CriarEntrada(
-            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.3.0.0"),
+            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.4.0.0"),
             plugin.Id,
-            "3.3.0.0",
+            "3.4.0.0",
             "Media Bar Plus",
             plugin);
         LocalPlugin antiga = CriarEntrada(
@@ -1555,9 +1650,9 @@ Check("falha do seerr nao derruba o cache",
         managerState.Plugins.Clear();
         managerState.Removed.Clear();
         LocalPlugin propriaTresPartes = CriarEntrada(
-            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.3.0"),
+            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.4.0"),
             plugin.Id,
-            "3.3.0",
+            "3.4.0",
             "Media Bar Plus");
         managerState.Plugins.Add(atual);
         managerState.Plugins.Add(propriaTresPartes);
@@ -1569,9 +1664,9 @@ Check("falha do seerr nao derruba o cache",
         managerState.Plugins.Clear();
         managerState.Removed.Clear();
         LocalPlugin maior = CriarEntrada(
-            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.3.0.1"),
+            Path.Combine(pathsState.PluginsPath!, "Media Bar Plus_3.4.0.1"),
             plugin.Id,
-            "3.3.0.1",
+            "3.4.0.1",
             "Media Bar Plus");
         managerState.Plugins.Add(atual);
         managerState.Plugins.Add(maior);
@@ -2481,6 +2576,11 @@ using (var leitorAntigo = new StringReader(xmlAntigo33))
         configAntiga.FetchMissingLogos);
     Check("config 3.2 preserva SyncPageBackdrop",
         configAntiga.WebConfig.SyncPageBackdrop);
+    Check("config 3.3 sem layout usa padroes",
+        configAntiga.WebConfig.LayoutDesktop == "marquee" &&
+        configAntiga.WebConfig.LayoutMobile == "marquee" &&
+        configAntiga.WebConfig.AllowUserLayout,
+        $"{configAntiga.WebConfig.LayoutDesktop}/{configAntiga.WebConfig.LayoutMobile}/{configAntiga.WebConfig.AllowUserLayout}");
 }
 
 ILibraryManager logoLibrary = DispatchProxy.Create<ILibraryManager, FakeLibraryManager>();

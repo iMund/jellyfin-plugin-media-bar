@@ -146,9 +146,19 @@ namespace Jellyfin.Plugin.MediaBarPlus.Helpers
                 : string.Empty;
             html = html.Replace("{{CssLink}}", cssLink);
 
+            WebConfig web = config.WebConfig ?? new WebConfig();
             JsonObject webConfig = JsonSerializer
-                .SerializeToNode(config.WebConfig ?? new WebConfig())!
+                .SerializeToNode(web)!
                 .AsObject();
+
+            // The browser keeps a saved layout per device. When the admin turns
+            // user choice off, the lock makes the injected default win without
+            // deleting the saved choice.
+            if (!web.AllowUserLayout)
+            {
+                webConfig["lock"] = new JsonArray("layout");
+            }
+
             webConfig["Enabled"] = config.Enabled.ToString();
             html = html.Replace("{{WebConfigJson}}", webConfig.ToJsonString());
 

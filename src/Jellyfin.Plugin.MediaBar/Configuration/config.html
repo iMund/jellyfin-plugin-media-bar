@@ -266,6 +266,40 @@
             line-height: 1.5;
         }
 
+        #mediaBarPlusConfigurationPage .mediaBarDeviceTable {
+            width: 100%;
+            max-width: 720px;
+            border-collapse: collapse;
+            margin: 4px 0 14px;
+            font-size: 0.95em;
+        }
+
+        #mediaBarPlusConfigurationPage .mediaBarDeviceTable th,
+        #mediaBarPlusConfigurationPage .mediaBarDeviceTable td {
+            padding: 10px 12px;
+            border-bottom: 1px solid var(--mb-border);
+            text-align: left;
+            vertical-align: top;
+        }
+
+        #mediaBarPlusConfigurationPage .mediaBarDeviceTable th {
+            color: var(--mb-muted);
+            font-size: 0.82em;
+            font-weight: 600;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+        }
+
+        #mediaBarPlusConfigurationPage .mediaBarDeviceTable td:first-child {
+            width: 34%;
+            color: var(--mb-title);
+            font-weight: 600;
+        }
+
+        #mediaBarPlusConfigurationPage .mediaBarDeviceTable tr:last-child td {
+            border-bottom: 0;
+        }
+
         #mediaBarPlusConfigurationPage .mediaBarField {
             margin-bottom: 1.8em;
         }
@@ -588,6 +622,14 @@
                             </span>
                         </button>
 
+                        <button type="button" class="mediaBarNavItem" data-tab="layout">
+                            <svg class="mediaBarNavIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v14h18V5H3zm8 12H5v-4h6v4zm0-6H5V7h6v4zm8 6h-6v-4h6v4zm0-6h-6V7h6v4z"/></svg>
+                            <span class="mediaBarNavText">
+                                <span class="mediaBarNavLabel">Layout</span>
+                                <span class="mediaBarNavSub">Per device</span>
+                            </span>
+                        </button>
+
                         <button type="button" class="mediaBarNavItem" data-tab="trending">
                             <svg class="mediaBarNavIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 6l2.29 2.29-4.88 4.88-4-4L2 16.59 3.41 18l6-6 4 4 6.3-6.29L22 12V6z"/></svg>
                             <span class="mediaBarNavText">
@@ -716,6 +758,68 @@
                                     </div>
                                     <input type="checkbox" data-id="chkSyncPageBackdrop" aria-label="Sync Page Backdrop" />
                                 </div>
+                            </div>
+                        </section>
+
+                        <section id="layout" class="mediaBarPanel">
+                            <div class="mediaBarCard">
+                                <h2 class="mediaBarCardTitle">Layout</h2>
+                                <p class="mediaBarCardLead">Choose the default layout for each kind of device. Jellyfin tells the bar whether it is on a computer, a phone or tablet, or a TV.</p>
+                                <div class="mediaBarRow2">
+                                    <div class="mediaBarField">
+                                        <label class="mediaBarLabel" for="selLayoutDesktop">Default layout on computers</label>
+                                        <select id="selLayoutDesktop" data-id="selLayoutDesktop">
+                                            <option value="plate">Plate</option>
+                                            <option value="marquee" selected>Marquee</option>
+                                            <option value="classic">Classic</option>
+                                        </select>
+                                        <div class="mediaBarHint">Used when a user has no saved layout, or when user choice is off. TVs use this layout.</div>
+                                    </div>
+                                    <div class="mediaBarField">
+                                        <label class="mediaBarLabel" for="selLayoutMobile">Default layout on phones and tablets</label>
+                                        <select id="selLayoutMobile" data-id="selLayoutMobile">
+                                            <option value="plate">Plate</option>
+                                            <option value="marquee" selected>Marquee</option>
+                                            <option value="classic">Classic</option>
+                                        </select>
+                                        <div class="mediaBarHint">The same layouts as computers. Jellyfin decides the device mode; the browser is not guessed.</div>
+                                    </div>
+                                </div>
+                                <div class="mediaBarSwitchRow" style="margin-bottom:0">
+                                    <div class="mediaBarSwitchText">
+                                        <div class="mediaBarSwitchTitle">Let each user choose their own layout</div>
+                                        <div class="mediaBarHint">When on, a saved choice wins over the default. When off, everyone uses the device default. Saved choices are kept and apply again when you turn this back on.</div>
+                                    </div>
+                                    <input type="checkbox" data-id="chkAllowUserLayout" aria-label="Let each user choose their own layout" checked />
+                                </div>
+                                <div class="mediaBarWarning" data-id="layoutChoiceOffWarning" role="alert" hidden>User choices are ignored while this is off. They are kept on the device and apply again when you turn it back on.</div>
+                            </div>
+
+                            <div class="mediaBarCard">
+                                <h2 class="mediaBarCardTitle">What each device gets</h2>
+                                <p class="mediaBarCardLead">The server default applies when there is no saved choice, or when user choice is off.</p>
+                                <table class="mediaBarDeviceTable">
+                                    <thead>
+                                        <tr>
+                                            <th>Device</th>
+                                            <th>Layout</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <tr>
+                                            <td>Computer</td>
+                                            <td>Default layout on computers, or the user's saved choice.</td>
+                                        </tr>
+                                        <tr>
+                                            <td>Phone or tablet</td>
+                                            <td>Default layout on phones and tablets, or the user's saved choice.</td>
+                                        </tr>
+                                        <tr>
+                                            <td>TV</td>
+                                            <td>Follows the computer default.</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
                             </div>
                         </section>
 

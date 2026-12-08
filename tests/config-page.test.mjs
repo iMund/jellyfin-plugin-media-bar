@@ -40,6 +40,9 @@ const SERVER_CONFIG = {
     SlideAnimationEnabled: true,
     EnableTrailers: true,
     SyncPageBackdrop: true,
+    LayoutDesktop: "plate",
+    LayoutMobile: "classic",
+    AllowUserLayout: false,
   },
 };
 
@@ -148,6 +151,21 @@ const SCENARIOS = {
       true,
       "SyncPageBackdrop",
     );
+    assert.equal(
+      document.querySelector("[data-id=selLayoutDesktop]").value,
+      "plate",
+      "LayoutDesktop",
+    );
+    assert.equal(
+      document.querySelector("[data-id=selLayoutMobile]").value,
+      "classic",
+      "LayoutMobile",
+    );
+    assert.equal(
+      document.querySelector("[data-id=chkAllowUserLayout]").checked,
+      false,
+      "AllowUserLayout",
+    );
 
     const tab = document.querySelector('[data-tab="web-config"]');
     tab.click();
@@ -226,6 +244,9 @@ const SCENARIOS = {
       true,
       "SyncPageBackdrop",
     );
+    assert.equal(config.WebConfig.LayoutDesktop, "plate", "LayoutDesktop");
+    assert.equal(config.WebConfig.LayoutMobile, "classic", "LayoutMobile");
+    assert.equal(config.WebConfig.AllowUserLayout, false, "AllowUserLayout");
     assert.equal(
       window.__processed,
       1,
@@ -1348,7 +1369,7 @@ const SCENARIOS = {
     write(true, {});
   },
 
-  "tres abas e a nav acompanham": async () => {
+  "quatro abas e a nav acompanham": async () => {
     await waitFor(
       () =>
         document.querySelector("[data-id=txtTrendingUrl]").value ===
@@ -1360,18 +1381,33 @@ const SCENARIOS = {
     const nav = Array.from(
       document.querySelectorAll(".mediaBarNavItem[data-tab]"),
     );
-    assert.equal(nav.length, 3, "itens da nav");
+    assert.equal(nav.length, 4, "itens da nav");
     assert.equal(
       JSON.stringify(nav.map((item) => item.dataset.tab)),
-      JSON.stringify(["general", "web-config", "trending"]),
+      JSON.stringify(["general", "web-config", "layout", "trending"]),
       "abas da nav",
     );
 
     const panels = Array.from(document.querySelectorAll(".mediaBarPanel"));
     assert.equal(
       JSON.stringify(panels.map((panel) => panel.id)),
-      JSON.stringify(["general", "web-config", "trending"]),
+      JSON.stringify(["general", "web-config", "layout", "trending"]),
       "paineis",
+    );
+
+    const layout = document.querySelector(
+      '.mediaBarNavItem[data-tab="layout"]',
+    );
+    layout.click();
+    assert.equal(
+      document.getElementById("layout").style.display,
+      "block",
+      "layout nao abriu",
+    );
+    assert.equal(
+      document.getElementById("web-config").style.display,
+      "none",
+      "web config nao fechou",
     );
 
     const trending = document.querySelector(
@@ -1392,6 +1428,11 @@ const SCENARIOS = {
       document.getElementById("web-config").style.display,
       "none",
       "web config nao fechou",
+    );
+    assert.equal(
+      document.getElementById("layout").style.display,
+      "none",
+      "layout nao fechou",
     );
     assert.equal(trending.classList.contains("is-active"), true, "nav ativa");
 
@@ -1448,6 +1489,116 @@ const SCENARIOS = {
     );
     write(true, {});
   },
+
+  "aba layout carrega os tres campos": async () => {
+    await waitFor(
+      () =>
+        document.querySelector("[data-id=numShuffleInterval]").value === "4321",
+      4000,
+      "formulario preenchido",
+    );
+
+    const tab = document.querySelector('.mediaBarNavItem[data-tab="layout"]');
+    assert(tab, "aba layout ausente");
+    tab.click();
+    assert.equal(
+      document.getElementById("layout").style.display,
+      "block",
+      "aba layout nao abriu",
+    );
+
+    assert.equal(
+      document.querySelector("[data-id=selLayoutDesktop]").value,
+      "plate",
+      "valor do layout de computador",
+    );
+    assert.equal(
+      document.querySelector("[data-id=selLayoutMobile]").value,
+      "classic",
+      "valor do layout de celular",
+    );
+    assert.equal(
+      document.querySelector("[data-id=chkAllowUserLayout]").checked,
+      false,
+      "valor da escolha do usuario",
+    );
+    write(true, {});
+  },
+
+  "aba layout usa padroes quando faltam campos": async () => {
+    await waitFor(
+      () =>
+        document.querySelector("[data-id=selLayoutDesktop]").value !== "",
+      4000,
+      "campos de layout preenchidos",
+    );
+
+    const desktop = document.querySelector("[data-id=selLayoutDesktop]");
+    const mobile = document.querySelector("[data-id=selLayoutMobile]");
+    const allow = document.querySelector("[data-id=chkAllowUserLayout]");
+    assert.equal(desktop.value, "marquee", "padrao do computador");
+    assert.equal(mobile.value, "marquee", "padrao do celular");
+    assert.equal(allow.checked, true, "escolha ligada por padrao");
+    assert(desktop.value !== "undefined", "undefined no computador");
+    assert(mobile.value !== "undefined", "undefined no celular");
+    write(true, {});
+  },
+
+  "aba layout oferece os tres nos dois selects": async () => {
+    await waitFor(
+      () =>
+        document.querySelector("[data-id=numShuffleInterval]").value === "4321",
+      4000,
+      "formulario preenchido",
+    );
+
+    const values = (id) =>
+      Array.from(
+        document.querySelector(`[data-id=${id}]`).options,
+        (option) => option.value,
+      );
+    const expected = ["plate", "marquee", "classic"];
+    assert.equal(
+      JSON.stringify(values("selLayoutDesktop")),
+      JSON.stringify(expected),
+      "opcoes do computador",
+    );
+    assert.equal(
+      JSON.stringify(values("selLayoutMobile")),
+      JSON.stringify(expected),
+      "opcoes do celular",
+    );
+    write(true, {});
+  },
+
+  "salvar guarda os campos de layout": async () => {
+    await waitFor(
+      () =>
+        document.querySelector("[data-id=numShuffleInterval]").value === "4321",
+      4000,
+      "formulario preenchido",
+    );
+
+    document.querySelector("[data-id=selLayoutDesktop]").value = "classic";
+    document.querySelector("[data-id=selLayoutMobile]").value = "marquee";
+    document.querySelector("[data-id=chkAllowUserLayout]").checked = true;
+
+    const save = document.querySelector("#saveConfig");
+    await waitFor(() => !save.disabled, 4000, "save habilitado");
+    save.click();
+    await waitFor(() => window.__saved.length === 1, 4000, "envio");
+
+    const { config } = window.__saved[0];
+    assert.equal(config.WebConfig.LayoutDesktop, "classic", "LayoutDesktop");
+    assert.equal(config.WebConfig.LayoutMobile, "marquee", "LayoutMobile");
+    assert.equal(config.WebConfig.AllowUserLayout, true, "AllowUserLayout");
+    assert.equal(
+      config.WebConfig.ShuffleInterval,
+      4321,
+      "o resto da configuracao sumiu",
+    );
+    write(true, {});
+  },
 };
 
 const CONFIG_HTML = await readFile(
@@ -1478,6 +1629,36 @@ test("html nao promete mostrar a chave e esconde o botao", () => {
   );
 });
 
+test("html da aba layout tem ordem, campos e textos", () => {
+  const web = CONFIG_HTML.indexOf('data-tab="web-config"');
+  const layout = CONFIG_HTML.indexOf('data-tab="layout"');
+  const trending = CONFIG_HTML.indexOf('data-tab="trending"');
+  assert.ok(web >= 0 && layout > web && trending > layout, "ordem das abas");
+
+  for (const id of [
+    "selLayoutDesktop",
+    "selLayoutMobile",
+    "chkAllowUserLayout",
+    'id="layout"',
+    'class="mediaBarPanel"',
+  ]) {
+    assert.equal(CONFIG_HTML.includes(id), true, `campo ausente: ${id}`);
+  }
+
+  for (const text of [
+    "Default layout on computers",
+    "Default layout on phones and tablets",
+    "Let each user choose their own layout",
+    "What each device gets",
+    "Used when a user has no saved layout, or when user choice is off. TVs use this layout.",
+    "The same layouts as computers. Jellyfin decides the device mode; the browser is not guessed.",
+    "When on, a saved choice wins over the default. When off, everyone uses the device default. Saved choices are kept and apply again when you turn this back on.",
+    "User choices are ignored while this is off. They are kept on the device and apply again when you turn it back on.",
+  ]) {
+    assert.equal(CONFIG_HTML.includes(text), true, `texto ausente: ${text}`);
+  }
+});
+
 const SCENARIO_FLAGS = {
   "funciona sem window.MediaBarConfig": { skipMediaBarConfig: true },
   "reabilita com a config desabilitada": { serverEnabled: "Disabled" },
@@ -1489,6 +1670,7 @@ const SCENARIO_FLAGS = {
   "falha ao consultar o estado da chave": { secretsLoadFailure: true },
   "ignora chave vinda no xml": { serverSendsKey: true },
   "limpa campo preenchido pelo navegador": { prefilledKey: true },
+  "aba layout usa padroes quando faltam campos": { missingLayoutFields: true },
 };
 
 const FAKES = (scenario) => {
@@ -1508,6 +1690,7 @@ window.__serverConfig = ${JSON.stringify(SERVER_CONFIG)};
 ${flags.serverSendsKey ? 'window.__serverConfig.TrendingApiKey = "chave-servidor";' : ""}
 ${serverEnabled}
 ${flags.originalInstalled ? "window.__serverConfig.WebConfig.OriginalMediaBarInstalled = true;" : ""}
+${flags.missingLayoutFields ? "delete window.__serverConfig.WebConfig.LayoutDesktop; delete window.__serverConfig.WebConfig.LayoutMobile; delete window.__serverConfig.WebConfig.AllowUserLayout;" : ""}
 ${mediaBarConfig}
 window.__loadDelay = ${flags.loadDelay || 0};
 window.__loadFailure = ${Boolean(flags.loadFailure)};

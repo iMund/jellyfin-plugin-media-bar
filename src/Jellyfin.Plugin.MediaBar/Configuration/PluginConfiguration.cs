@@ -236,6 +236,30 @@ namespace Jellyfin.Plugin.MediaBarPlus.Configuration
         public bool SyncPageBackdrop { get; set; } = false;
 
         public bool EnableTrailers { get; set; } = true;
+
+        private static string NormalizeLayout(string? value)
+        {
+            string normalized = value?.Trim().ToLowerInvariant() ?? string.Empty;
+            return normalized is "classic" or "marquee" or "plate" ? normalized : "marquee";
+        }
+
+        private string _layoutDesktop = "marquee";
+
+        public string LayoutDesktop
+        {
+            get => _layoutDesktop;
+            set => _layoutDesktop = NormalizeLayout(value);
+        }
+
+        private string _layoutMobile = "marquee";
+
+        public string LayoutMobile
+        {
+            get => _layoutMobile;
+            set => _layoutMobile = NormalizeLayout(value);
+        }
+
+        public bool AllowUserLayout { get; set; } = true;
     }
 
     public class ImageSvgs

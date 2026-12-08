@@ -107,8 +107,15 @@ const CONFIG = {
   // true|false. Paint a blurred approximation of the backdrop while the real image loads. Costs no request.
   useBlurHashPlaceholder: true,
 
-  // "marquee" | "plate" | "classic". marquee = spec line + progress rule, panel on phone. plate = type on a tinted panel. classic = the original.
-  layout: "marquee",
+  // "auto" | "marquee" | "plate" | "classic". "auto" means no user choice:
+  // the per-device server default is used. marquee = spec line + progress rule,
+  // panel on phone. plate = type on a tinted panel. classic = the original.
+  layout: "auto",
+  // Layout used when a device has no saved choice (or user choice is off).
+  layoutDesktop: "marquee",
+  layoutMobile: "marquee",
+  // true|false. Let a saved user layout win over the per-device default.
+  allowUserLayout: true,
 
   // 0-1. Plate layout only. Target lightness of the panel. 0.035 holds white text near 12:1.
   plateLuminance: 0.035,
@@ -174,13 +181,14 @@ const CONFIG_RULES = {
   plateLuminance: [0, 1],
   plateAccentLuminance: [0, 1],
   plateSpecRows: [1, 8],
-  layout: ["classic", "marquee", "plate"],
+  layout: ["auto", "classic", "marquee", "plate"],
+  layoutDesktop: ["classic", "marquee", "plate"],
+  layoutMobile: ["classic", "marquee", "plate"],
   plateFallback: "colour",
   plateAccentFallback: "colour",
 };
 
 const STRUCTURAL_CONFIG_KEYS = new Set([
-  "layout",
   "maxItems",
   "maxMovies",
   "maxSeries",
@@ -581,6 +589,7 @@ const setConfig = (patch) => {
 
   saveStoredConfig(filtered);
   const changed = applyConfig(filtered, { label: "runtime" });
+  const layoutChanged = LayoutPolicy.sync();
 
   if (changed.includes("shuffleInterval") && STATE.slideshow.slideInterval) {
     const timer = STATE.slideshow.slideInterval;
@@ -598,7 +607,7 @@ const setConfig = (patch) => {
     SlideshowManager.applyAnimationPreference();
   }
 
-  if (changed.some((key) => STRUCTURAL_CONFIG_KEYS.has(key))) {
+  if (layoutChanged || changed.some((key) => STRUCTURAL_CONFIG_KEYS.has(key))) {
     resetSlideshowState();
     bootstrap();
   }
@@ -629,6 +638,125 @@ const CONFIG_SERVER_DEFAULTS = JSON.parse(JSON.stringify(CONFIG));
 
 applyConfig(readStoredConfig(), { label: "localStorage" });
 applyConfig(readUrlConfig(), { label: "url" });
+
+// Decides which layout wins: the per-device server default or the saved user
+// choice, and applies the classes. One place for the whole precedence rule.
+const LayoutPolicy = {
+  LAYOUTS: ["classic", "marquee", "plate"],
+  _applied: null,
+  _lastDevice: null,
+  _refreshing: false,
+  _pending: false,
+  _observer: null,
+  _timer: null,
+
+  device() {
+    // layoutManager.js sets the class from the Jellyfin display mode, not from
+    // the screen width. layout-tv and a missing class follow the desktop rule.
+    return document.documentElement.classList.contains("layout-mobile")
+      ? "mobile"
+      : "desktop";
+  },
+
+  allowed(layout) {
+    return this.LAYOUTS.includes(layout);
+  },
+
+  serverDefault(device) {
+    return device === "mobile" ? CONFIG.layoutMobile : CONFIG.layoutDesktop;
+  },
+
+  current() {
+    const device = this.device();
+    const serverDefault = this.serverDefault(device);
+
+    if (
+      CONFIG.allowUserLayout &&
+      CONFIG.layout !== "auto" &&
+      this.allowed(CONFIG.layout)
+    ) {
+      return CONFIG.layout;
+    }
+
+    return this.allowed(serverDefault) ? serverDefault : "marquee";
+  },
+
+  applyClasses() {
+    const layout = this.current();
+    const container = document.getElementById("slides-container");
+    if (container) {
+      container.classList.toggle("layout-plate", layout === "plate");
+      container.classList.toggle("layout-marquee", layout === "marquee");
+    }
+
+    const root = document.documentElement;
+    root.classList.toggle("sspure-plate", layout === "plate");
+    root.classList.toggle("sspure-marquee", layout === "marquee");
+    return layout;
+  },
+
+  sync() {
+    const layout = this.applyClasses();
+    const changed = this._applied !== null && this._applied !== layout;
+    this._applied = layout;
+    this._lastDevice = this.device();
+    return changed;
+  },
+
+  markApplied() {
+    this._applied = this.applyClasses();
+    this._lastDevice = this.device();
+    return this._applied;
+  },
+
+  refresh() {
+    if (this._refreshing) {
+      this._pending = true;
+      return false;
+    }
+
+    if (!this.sync()) return false;
+
+    this._refreshing = true;
+    resetSlideshowState();
+    Promise.resolve()
+      .then(() => bootstrap())
+      .catch(() => {})
+      .finally(() => {
+        this._refreshing = false;
+        if (this._pending) {
+          this._pending = false;
+          this.refresh();
+        }
+      });
+    return true;
+  },
+
+  checkDevice() {
+    const device = this.device();
+    if (device === this._lastDevice) return false;
+    return this.refresh();
+  },
+
+  start() {
+    this.markApplied();
+    if (this._observer || typeof MutationObserver !== "function") return;
+
+    this._observer = new MutationObserver(() => {
+      if (this._timer) return;
+      this._timer = setTimeout(() => {
+        this._timer = null;
+        this.checkDevice();
+      }, 250);
+    });
+    this._observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+  },
+};
+
+LayoutPolicy.start();
 
 const STATE = {
   jellyfinData: {
@@ -1269,13 +1397,14 @@ const SlideUtils = {
       document.body.appendChild(container);
     }
 
-    container.classList.toggle("layout-plate", CONFIG.layout === "plate");
-    container.classList.toggle("layout-marquee", CONFIG.layout === "marquee");
+    const layout = LayoutPolicy.current();
+    container.classList.toggle("layout-plate", layout === "plate");
+    container.classList.toggle("layout-marquee", layout === "marquee");
     container.setAttribute("tabindex", "-1");
 
     const root = document.documentElement;
-    root.classList.toggle("sspure-plate", CONFIG.layout === "plate");
-    root.classList.toggle("sspure-marquee", CONFIG.layout === "marquee");
+    root.classList.toggle("sspure-plate", layout === "plate");
+    root.classList.toggle("sspure-marquee", layout === "marquee");
 
     return container;
   },
@@ -5032,6 +5161,8 @@ const SettingsPanel = {
       key: "layout",
       label: "Layout",
       type: "choice",
+      read: () => LayoutPolicy.current(),
+      write: (value) => ({ layout: value }),
       options: [
         ["plate", "Plate"],
         ["marquee", "Marquee"],
@@ -5367,6 +5498,7 @@ const SettingsPanel = {
   reset() {
     clearStoredConfig();
     applyConfig(CONFIG_SERVER_DEFAULTS, { trusted: true, label: "reset" });
+    LayoutPolicy.markApplied();
     resetSlideshowState();
     bootstrap();
     this.sync();
@@ -5513,9 +5645,9 @@ const initArrowNavigation = () => {
 const isTouchLayout = () =>
   window.matchMedia(`(max-width: ${CONFIG.touchLayoutMaxWidth}px)`).matches;
 
-const isPlateLayout = () => CONFIG.layout === "plate";
+const isPlateLayout = () => LayoutPolicy.current() === "plate";
 
-const isMarqueeLayout = () => CONFIG.layout === "marquee";
+const isMarqueeLayout = () => LayoutPolicy.current() === "marquee";
 
 const slidesInit = async () => {
   if (STATE.slideshow.hasInitialized) {
@@ -5605,6 +5737,12 @@ const ConfigPage = {
     status.dataset.state = state;
   },
 
+  syncLayoutWarning(page) {
+    const allow = this.read(page, "chkAllowUserLayout");
+    const warning = this.read(page, "layoutChoiceOffWarning");
+    if (allow && warning) warning.hidden = allow.checked;
+  },
+
   init() {
     const page = this.currentPage();
     if (!page || this.initializedPages.has(page)) return;
@@ -5678,6 +5816,13 @@ const ConfigPage = {
         event.preventDefault();
         this.removeSecrets(page).catch(() => {});
       });
+    }
+
+    const allowLayout = page.querySelector('[data-id="chkAllowUserLayout"]');
+    if (allowLayout) {
+      allowLayout.addEventListener("change", () =>
+        this.syncLayoutWarning(page),
+      );
     }
   },
 
@@ -5801,6 +5946,13 @@ const ConfigPage = {
       setChecked("chkEnableTrailers", web.EnableTrailers);
       setChecked("chkSyncPageBackdrop", web.SyncPageBackdrop);
 
+      const normalizeLayout = (value) =>
+        value === "classic" || value === "plate" ? value : "marquee";
+      setValue("selLayoutDesktop", normalizeLayout(web.LayoutDesktop));
+      setValue("selLayoutMobile", normalizeLayout(web.LayoutMobile));
+      setChecked("chkAllowUserLayout", web.AllowUserLayout !== false);
+      this.syncLayoutWarning(page);
+
       this.imageSvgs = web.ImageSvgs || {};
       const originalWarning = page.querySelector("#originalMediaBarWarning");
       if (originalWarning) {
@@ -5863,6 +6015,9 @@ const ConfigPage = {
         SlideAnimationEnabled: checked("chkSlideAnimationEnabled"),
         EnableTrailers: checked("chkEnableTrailers"),
         SyncPageBackdrop: checked("chkSyncPageBackdrop"),
+        LayoutDesktop: value("selLayoutDesktop") || "marquee",
+        LayoutMobile: value("selLayoutMobile") || "marquee",
+        AllowUserLayout: checked("chkAllowUserLayout"),
       },
     };
   },
@@ -6132,6 +6287,7 @@ window.slideshowPure = {
   SlideshowManager,
   VisibilityObserver,
   PageBackdrop,
+  LayoutPolicy,
   isHomeVisible,
   initSlideshowData: () => {
     SlideshowManager.loadSlideshowData();
