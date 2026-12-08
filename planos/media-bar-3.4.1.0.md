@@ -331,3 +331,5 @@ Veredito: **APROVADO com ressalvas registradas**.
   `229a1f762ca6188ecad6f1468f06c33a9b5e34cfe69e0a8533459e9a0819a31c`.
 - Release 3.4.1.0 autorizada pelo dono depois do teste nos aparelhos; o asset
   é o zip acima, sem regerar.
+- Release publicada em `v3.4.1.0`, commit de release e asset conferido pelo
+  SHA256 `229a1f762ca6188ecad6f1468f06c33a9b5e34cfe69e0a8533459e9a0819a31c`.
