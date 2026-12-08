@@ -58,4 +58,4 @@ Em produção, com `TrendingEnabled=true` e `GET /MediaBarPlus/Trending` devolve
 - Mutações: 91/91 pegas. A primeira rodada deixou escapar "normalização sem minúsculas" porque os ids de teste eram só dígitos; os ids ganharam letras e a mutação passou a derrubar os dois cenários.
 - Zip: `dist/MediaBarPlus-12.0.0.zip`, 106.416 bytes, versão 3.1.1.0, `targetAbi 12.0.0.0`, nome "Media Bar Plus", owner Tavares; MD5 `6b1afbc83c8e2d00cc7c4a92e30d7242`, SHA256 `b58cee79290befe76afdde2500a4d1fe75f796c47a49aac538786fa255d1413f`.
 - A correção da atualização 3.1.0.0 para 3.1.1.0 está em `planos/correcao-atualizacao.md`: remoção da versão antiga no startup, configuração carregada sem o cache do Jellyfin e `.bak`.
-- Sem commit, push ou release; o `manifest.json` fica com o dono.
+- Release publicada em `v3.1.1.0`; o `manifest.json` publicado aponta para este zip.

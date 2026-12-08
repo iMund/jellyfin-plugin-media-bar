@@ -504,4 +504,4 @@ Defeito em produção: com 16 ids no `/MediaBarPlus/Trending` e 3 com logo, a ba
 - Nome exibido "Media Bar Plus" e owner `Tavares (based on the work of MakD and IAmParadox27)`; GUID, DLL, rotas, configuração e dados não mudam.
 - Versão 3.1.1.0.
 
-Resultado: 214 verificações C#, 58 testes JS, 18 do pacote, 91/91 mutações pegas; build sem avisos e sem erros. Zip `dist/MediaBarPlus-12.0.0.zip`, 106.416 bytes, MD5 `6b1afbc83c8e2d00cc7c4a92e30d7242`, SHA256 `b58cee79290befe76afdde2500a4d1fe75f796c47a49aac538786fa255d1413f`. A correção da atualização 3.1.0.0 para 3.1.1.0 está em `planos/correcao-atualizacao.md`. Commit, push e release aguardam o dono; o manifest será atualizado com esse MD5.
+Resultado: 214 verificações C#, 58 testes JS, 18 do pacote, 91/91 mutações pegas; build sem avisos e sem erros. Zip `dist/MediaBarPlus-12.0.0.zip`, 106.416 bytes, MD5 `6b1afbc83c8e2d00cc7c4a92e30d7242`, SHA256 `b58cee79290befe76afdde2500a4d1fe75f796c47a49aac538786fa255d1413f`. A correção da atualização 3.1.0.0 para 3.1.1.0 está em `planos/correcao-atualizacao.md`. Release publicada em `v3.1.1.0`; o manifest publicado aponta para este zip.

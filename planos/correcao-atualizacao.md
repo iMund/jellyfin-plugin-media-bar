@@ -185,8 +185,14 @@ Pacote:
 
 Pendências e riscos:
 
-- O dono precisa repetir o teste de atualização com este zip antes de publicar. Não houve commit, push nem release.
-- O `manifest.json` continua com a 3.1.0.0 e o dono atualiza com o MD5 novo.
+- O dono ainda precisa repetir o teste de atualização com este zip num Jellyfin real. A publicação já foi feita (commit, tag e release abaixo).
+- O `manifest.json` publicado aponta para a 3.1.1.0 com o checksum deste zip.
 - Até o restart, a cópia antiga e a tarefa antiga podem rodar e re-registrar as transformações antigas; o `.bak` guarda a última configuração boa e o log pede o restart.
 - Pasta antiga sem `meta.json` não é removida (não há Id para provar que é nossa); só é logada para remoção manual.
 - O controller genérico do Jellyfin na cópia antiga ainda usa o código antigo; fora do nosso alcance até o restart.
+
+Publicação:
+
+- Commit `893eef4` em `main`, tag `v3.1.1.0`, release `https://github.com/iMund/jellyfin-plugin-media-bar/releases/tag/v3.1.1.0`.
+- Asset `MediaBarPlus-12.0.0.zip` baixado da release com os mesmos 106.416 bytes, MD5 `6b1afbc83c8e2d00cc7c4a92e30d7242` e SHA256 `b58cee79290befe76afdde2500a4d1fe75f796c47a49aac538786fa255d1413f`.
+- `manifest.json` publicado aponta para a 3.1.1.0 com esse checksum; a URL do asset responde 200.

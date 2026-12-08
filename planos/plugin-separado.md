@@ -127,4 +127,12 @@ Todas as fases passaram. A fase B usou um build 12.4.0 do fork antigo (GUID e DL
 - A 3.1.1.0 remove no startup a 3.1.0.0 do mesmo Id, preserva a configuração no mesmo XML (com `.bak` da última configuração boa) e pede restart no log.
 - 214 verificações C#, 58 testes JS, 18 do pacote, 91/91 mutações; build sem avisos e sem erros.
 - Zip `dist/MediaBarPlus-12.0.0.zip`, 106.416 bytes: MD5 `6b1afbc83c8e2d00cc7c4a92e30d7242`, SHA256 `b58cee79290befe76afdde2500a4d1fe75f796c47a49aac538786fa255d1413f`, versão 3.1.1.0.
-- O dono repete o teste de atualização com esse zip antes de publicar. Commit, push e release aguardam o dono. O `manifest.json` será atualizado pelo dono com o MD5 novo.
+- O dono ainda precisa repetir o teste de atualização com esse zip num Jellyfin real. A publicação está registrada abaixo.
+
+## Publicação da 3.1.1.0 (07/12/2026)
+
+- Commit `893eef4` em `main`, com 23 arquivos.
+- Tag anotada `v3.1.1.0` no mesmo commit.
+- Release publicada em `https://github.com/iMund/jellyfin-plugin-media-bar/releases/tag/v3.1.1.0` com o asset `MediaBarPlus-12.0.0.zip`, 106.416 bytes.
+- O asset baixado da release confere com o local: MD5 `6b1afbc83c8e2d00cc7c4a92e30d7242`, SHA256 `b58cee79290befe76afdde2500a4d1fe75f796c47a49aac538786fa255d1413f`.
+- O `manifest.json` publicado em `main` aponta para a 3.1.1.0 com o mesmo checksum; a URL do asset responde 200.
