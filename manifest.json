@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/iMund/jellyfin-plugin-media-bar/main/src/logo.png",
     "versions": [
       {
+        "version": "3.3.0.0",
+        "changelog": "Adds the missing logo to trending titles, keeps the plugin backdrop on the plugin page, defaults the slide interval to 5 seconds and fixes the zoom layer.",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/iMund/jellyfin-plugin-media-bar/releases/download/v3.3.0.0/MediaBarPlus-12.0.0.zip",
+        "checksum": "6ed230063e1af7bea921e93f470fee5e",
+        "timestamp": "2026-12-08T12:50:38Z"
+      },
+      {
         "version": "3.2.0.0",
         "changelog": "Stores the Seerr API key on the server, outside the plugin XML. Updating from 3.1.x keeps the saved key. The settings page never shows the key.",
         "targetAbi": "12.0.0.0",

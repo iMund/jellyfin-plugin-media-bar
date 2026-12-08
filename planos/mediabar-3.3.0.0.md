@@ -580,8 +580,21 @@ mesma classe de pausa do slide; o trailer de 40% casa com a fill.
   `3e07b9669c3c2f3472ee72c2a826313f8c46bfa8a6d302d419741d9d7ebf8b6b`;
   `meta.json` e DLL em 3.3.0.0, mesmo GUID `9d98372c-f86d-4053-b058-403201e4484b`,
   mesmo nome e mesma DLL.
-- Fora deste ciclo: commit, push, release e `manifest.json`; Parte 5 só em
+- Fora deste ciclo até aqui: commit, push, release e `manifest.json`; Parte 5 só em
   plano e mockup.
+
+## Publicação (08/12/2026)
+
+- Commit de código, testes e docs: `e8d6c0e` — “3.3.0.0: logos em alta, fundo, 5 s e zoom” (20 arquivos).
+- Tag anotada `v3.3.0.0` em `e8d6c0e`, enviada para `origin` junto com `main`.
+- Release: https://github.com/iMund/jellyfin-plugin-media-bar/releases/tag/v3.3.0.0
+- Asset `MediaBarPlus-12.0.0.zip`, 117.552 bytes; MD5
+  `6ed230063e1af7bea921e93f470fee5e`, SHA256
+  `3e07b9669c3c2f3472ee72c2a826313f8c46bfa8a6d302d419741d9d7ebf8b6b`; baixado de
+  volta e conferido byte a byte com o zip testado.
+- `manifest.json` com a entrada 3.3.0.0 (checksum MD5, link do asset e changelog).
+- Fora do commit: `planos/mockup-painel-moonbase.html`, `planos/mockup-trending.html`
+  e `planos/mockup-aba-layout.png`.
 
 ## Validação do dono (08/12/2026)
 
